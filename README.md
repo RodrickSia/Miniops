@@ -2,7 +2,7 @@
 
 A Databricks-style MLOps platform for traditional ML and light CPU deep learning:
 notebooks, training runners (serverless, BYO EC2, self-hosted), model serving,
-data versioning and per-project monitoring, running on a distributed k3s control plane on AWS.
+data versioning and per-project monitoring, running on Amazon EKS (multi-node, multi-AZ) on AWS.
 
 The full specification and decision log are in [docs/SPEC.md](docs/SPEC.md).
 
@@ -14,7 +14,7 @@ The full specification and decision log are in [docs/SPEC.md](docs/SPEC.md).
 | `ui/` | Web UI |
 | `cli/` | `mb` CLI |
 | `images/` | Base environment and serving images |
-| `infra/terraform/` | `network`, `k3s-cluster`, `data`, `compute-node` modules; `dev`/`prod` envs; `bootstrap` (state bucket + lock table) |
+| `infra/terraform/` | `network`, `eks`, `data`, `platform`, `compute-node` modules; `dev`/`prod` envs; `bootstrap` (state bucket, GitHub OIDC, CI roles) |
 | `deploy/helm/` | Helm chart for platform services |
 | `deploy/argocd/` | ArgoCD app-of-apps (MLflow, kube-prometheus-stack, Loki, …) |
 | `deploy/values/` | Per-environment Helm values |

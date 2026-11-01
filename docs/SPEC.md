@@ -4,12 +4,15 @@
 > School final project, with **one week** to build it.
 > Every requirement is tagged **[MVP]** (must be in the demo) or **[STRETCH]** (only if there is time left).
 > Section 11 is the **Decision Log**: it gives the reason for each choice and the alternatives that were rejected.
+>
+> **Revision 2:** the platform runs on **Amazon EKS** with a multi-node managed node group instead of self-managed k3s,
+> with no Ansible: Terraform creates everything, including ArgoCD. See D2, D3, D20 and D21.
 
 ---
 
 ## 0. Context
 
-The platform provisions **notebooks, training runners, serving endpoints and environments** for ML teams. It covers the whole MLOps loop: data versioning → experiments → model registry → serving → monitoring. It also has to be a strong **DevOps** showcase: Terraform IaC, CI/CD with GitOps, monitoring, and a **distributed control plane** running on several EC2 instances.
+The platform provisions **notebooks, training runners, serving endpoints and environments** for ML teams. It covers the whole MLOps loop: data versioning → experiments → model registry → serving → monitoring. It also has to be a strong **DevOps** showcase: Terraform IaC, CI/CD with GitOps, monitoring, and a **distributed control plane** running on an EKS cluster with several worker nodes spread over three availability zones.
 
 Users run work on three kinds of compute:
 | Type | Who owns it | Setup |
@@ -20,7 +23,7 @@ Users run work on three kinds of compute:
 
 Users can also **monitor their own MLOps**: their jobs, endpoints, models, drift and machines, through dashboards and alert rules limited to their project.
 
-**Main risk:** this scope is far larger than one week of work. The strategy is to **use open-source parts** (k3s, JupyterLab, MLflow, DVC, Prometheus/Grafana/Loki, Evidently, ArgoCD) and write custom code only for the glue: the control-plane API, the scheduler, the runner agent, the UI and the CLI.
+**Main risk:** this scope is far larger than one week of work. The strategy is to **use managed and open-source parts** (EKS, JupyterLab, MLflow, DVC, Prometheus/Grafana/Loki, Evidently, ArgoCD) and write custom code only for the glue: the control-plane API, the scheduler, the runner agent, the UI and the CLI.
 
 ---
 
@@ -31,32 +34,36 @@ Users can also **monitor their own MLOps**: their jobs, endpoints, models, drift
                          Internet
                             │
                   ┌─────────▼──────────┐
-                  │ AWS NLB (TCP 443,  │   ← Terraform
-                  │        6443)       │
+                  │ AWS NLB (TCP 80/   │   ← AWS Load Balancer Controller
+                  │        443)        │     (installed by Terraform)
                   └─────────┬──────────┘
+                  ┌─────────▼──────────┐
+                  │ Traefik (2 replicas)│
+                  └─────────┬──────────┘
+   ┌─────────────────────────────────────────────────────┐
+   │ EKS control plane (AWS-managed, multi-AZ, etcd HA)   │
+   └─────────────────────────────────────────────────────┘
         ┌───────────────────┼────────────────────┐   VPC, 3 AZs
         │  AZ-a             │ AZ-b               │ AZ-c
    ┌────▼─────┐        ┌────▼─────┐        ┌─────▼────┐
-   │k3s server│◄─etcd─►│k3s server│◄─etcd─►│k3s server│  control-plane nodes (3)
-   └──────────┘        └──────────┘        └──────────┘
-   ┌──────────────────────────────────────────────────┐
-   │ k3s worker ASG (2..N): platform services +        │  worker nodes
-   │ serverless runner pods                            │
-   └──────────────────────────────────────────────────┘
+   │ t3.large │        │ t3.large │        │ t3.large │  managed node group (3..5)
+   │  worker  │        │  worker  │        │  worker  │  platform services +
+   └──────────┘        └──────────┘        └──────────┘  serverless runner pods
         │                    │                      │
    RDS PostgreSQL        S3 buckets            ECR registry
-   (Multi-AZ)            (artifacts, DVC,      (env images)
-                          logs, TF state)
+   (Multi-AZ in prod)    (artifacts, DVC,      (platform + env images)
+                          TF state)
 
    BYO EC2 / self-hosted machines ──outbound HTTPS only──► NLB → API (agent protocol)
 ```
 
-### 1.2 Distributed control plane (on several EC2 instances)
+### 1.2 Distributed control plane (EKS across 3 AZs)
 | Layer | Design | How it stays available |
 |---|---|---|
-| Kubernetes control plane | **k3s HA, 3 server nodes with embedded etcd**, one in each AZ | etcd quorum survives the loss of 1 node |
-| Workers | **Auto Scaling Group** of k3s agent nodes (min 2) | ASG replaces failed nodes; pods are spread across AZs |
-| Ingress | AWS **NLB** → Traefik/ingress-nginx (2+ replicas) | the NLB health-checks nodes |
+| Kubernetes control plane | **Amazon EKS**: API servers and etcd run by AWS across 3 AZs | AWS keeps etcd quorum and replaces failed control-plane instances |
+| Workers | **EKS managed node group** of 3 × t3.large (min 3, max 5), one subnet per AZ | the node group's ASG replaces failed nodes; pods are spread across AZs with topology spread constraints and PodDisruptionBudgets |
+| Ingress | AWS **NLB** (created by the AWS Load Balancer Controller) → Traefik (2 replicas) | the NLB health-checks the Traefik pods |
+| Workload identity | **EKS Pod Identity**: each platform service account gets its own IAM role | no AWS keys in the cluster |
 | Platform API | stateless FastAPI, **≥2 replicas**, HPA on CPU | any replica can serve any request |
 | Scheduler / reconcilers | run inside the API, with **leader election** through a Kubernetes `Lease` | exactly one active leader; another replica takes over in about 15 s |
 | Run queue | PostgreSQL table, claimed with `SELECT … FOR UPDATE SKIP LOCKED` | safe with many API replicas and agents at once |
@@ -66,10 +73,10 @@ Users can also **monitor their own MLOps**: their jobs, endpoints, models, drift
 | Metrics | Prometheus with **2 replicas** (kube-prometheus-stack); STRETCH: Thanos or Mimir for deduplicated long-term storage in S3 | |
 | Logs | Loki in simple-scalable mode, storing in S3 | |
 | Alerting | Alertmanager, 3 replicas in a gossip cluster | |
-| Secrets | Kubernetes Secrets encrypted at rest (k3s `--secrets-encryption`), with Sealed Secrets or SOPS in Git | |
-| GitOps | ArgoCD (HA manifests) | |
+| Secrets | Kubernetes Secrets with **EKS envelope encryption (KMS)**; the bootstrap secrets (database URL, signing keys) are written by Terraform, never committed to Git | |
+| GitOps | ArgoCD (HA values), installed by Terraform; it reads the private repo through a read-only deploy key | |
 
-All of this infrastructure is created by **Terraform**. Every platform service is deployed by **ArgoCD** from Git.
+All of this infrastructure is created by **Terraform** (no Ansible: there are no hand-managed servers to configure). Every platform service is deployed by **ArgoCD** from Git as **Helm charts**.
 
 ---
 
@@ -204,7 +211,7 @@ BYO EC2 and BYO self-hosted use the **same agent**. EC2 only adds a Terraform li
 1. The user deploys a ready-made CloudFormation or Terraform snippet that creates an **IAM role** in their account. The role trusts the platform's account, requires an `ExternalId`, and has least-privilege EC2/VPC permissions. The user saves the role ARN in the project.
 2. `POST /compute {type: ec2, ...}` → a `Machine` row (`provisioning`) and a one-time registration token are created.
 3. The API starts a **Kubernetes Job running the `terraform` container** with the `compute-node` module:
-   - backend: S3 with key `machines/<id>.tfstate` and DynamoDB locking
+   - backend: S3 with key `machines/<id>.tfstate` and S3-native locking (`use_lockfile`)
    - the provider assumes the user's role
    - resources: an egress-only security group, an instance profile, the EC2 instance, and user-data that installs Docker and the agent with the token
 4. The Job's outputs are written to the `Machine` row. The agent registers itself → status `online`.
@@ -230,13 +237,13 @@ BYO EC2 and BYO self-hosted use the **same agent**. EC2 only adds a Terraform li
 ---
 
 ## 4. Non-Functional Requirements
-- **Availability:** losing any single EC2 instance (a k3s server or a worker) or one AZ does not cause an outage. RDS fails over to the standby automatically.
+- **Availability:** losing any single worker node or one AZ does not cause an outage; the EKS control plane is managed across AZs by AWS. RDS fails over to the standby automatically (Multi-AZ in prod).
 - **Scalability:** API replicas scale out; the worker ASG scales; the queue supports concurrent claimers.
 - **Security:** BYO agents connect outbound only over TLS and each has its own token that can be revoked; runs execute in containers with resource limits and no privileged mode; IAM is least-privilege with AssumeRole and ExternalId; GitHub OIDC is used instead of static keys.
 - **Reproducibility:** every model can be traced to a Git commit, a DVC hash, an image digest and its parameters.
 - **Performance targets:** scheduling latency < 10 s; serverless pod start < 10 s; serving p95 < 200 ms for a sklearn model.
-- **Backups:** RDS automated snapshots; S3 versioning; etcd snapshots to S3 (a built-in k3s feature).
-- **Cost:** about 3× t3.medium servers, 2× t3.medium workers, an RDS db.t3.micro Multi-AZ and an NLB cost roughly **$5–8 per day**. Run `terraform destroy` when you are not demoing.
+- **Backups:** RDS automated snapshots; S3 versioning; the EKS control plane (etcd) is backed up by AWS, and all cluster state is reproducible from Git.
+- **Cost (dev, us-east-1):** EKS control plane $2.40, 3× t3.large on-demand $5.99, one NAT gateway $1.08, NLB $0.54, RDS db.t4g.micro $0.38, public IPv4 and EBS about $0.87: roughly **$11.30 per day**. Run `terraform destroy` when you are not demoing.
 - **IaC:** no resources are created by hand in the AWS console.
 
 ---
@@ -269,9 +276,11 @@ minibricks/
 ├── infra/terraform/
 │   ├── modules/
 │   │   ├── network/          # VPC, 3 AZ subnets, NAT
-│   │   ├── k3s-cluster/      # 3 server nodes, worker ASG, NLB
-│   │   ├── data/             # RDS, S3 buckets, ECR, DynamoDB lock table
+│   │   ├── eks/              # EKS cluster, managed node group, add-ons
+│   │   ├── data/             # RDS, S3 buckets, ECR
+│   │   ├── platform/         # Pod Identity roles, LB controller, ArgoCD, deploy key, bootstrap secrets
 │   │   └── compute-node/     # BYO EC2 runner (run by the platform)
+│   ├── bootstrap/            # state bucket, GitHub OIDC provider, CI roles
 │   └── envs/{dev,prod}/
 ├── deploy/
 │   ├── helm/minibricks/      # api, ui, scheduler, image pre-puller
@@ -287,7 +296,7 @@ minibricks/
 ## 7. One-Week Schedule (MVP)
 | Day | Deliverable |
 |---|---|
-| 1 | Terraform: network, a 3-node k3s HA cluster, worker ASG, NLB, RDS, S3, ECR. ArgoCD installed, then MLflow, kube-prometheus-stack and Loki deployed through GitOps |
+| 1 | Terraform: network, an EKS cluster with a 3-node managed node group, LB controller, RDS, S3, ECR. ArgoCD installed by Terraform, then MLflow, Traefik and the platform chart deployed through GitOps |
 | 2 | API: auth, projects, run queue, leader-elected scheduler; **serverless backend** (Job per run, namespace per project, quotas, image pre-pull) |
 | 3 | Agent (register, heartbeat, claim, docker run, logs, metrics); Terraform `compute-node` run by a Kubernetes Job; an EC2 machine joins automatically |
 | 4 | Training jobs ↔ MLflow; DVC and dataset catalog; notebooks with the authenticated proxy |
@@ -295,12 +304,12 @@ minibricks/
 | 6 | User monitoring (scoped dashboards, Evidently drift, user alert rules); CI/CD workflows; ML template repo |
 | 7 | UI polish, a chaos test (kill a k3s server), end-to-end demo, README, diagram, slides |
 
-**Cut order if you fall behind:** UI polish → CLI (keep Swagger) → custom environments → reverse tunnel for BYO serving → RDS Multi-AZ (use single-AZ) → 3 server nodes (use 1 server and 2 workers, but explain the HA design).
+**Cut order if you fall behind:** UI polish → CLI (keep Swagger) → custom environments → reverse tunnel for BYO serving → RDS Multi-AZ (use single-AZ) → 3 worker nodes (use 2, but explain the HA design).
 
 ---
 
 ## 8. Verification (the demo script is the acceptance test)
-1. `terraform apply` → 3 k3s servers Ready, workers Ready, every ArgoCD app Healthy.
+1. `terraform apply` → the EKS cluster is Active, 3 worker nodes Ready in 3 AZs, every ArgoCD app Healthy.
 2. With no setup, run a notebook and a job on **serverless small** → it starts in seconds.
 3. Register a laptop as a self-hosted machine → it shows `online`.
 4. Provision a t3.small **BYO EC2** machine from the UI → Terraform Job → it comes online automatically.
@@ -310,7 +319,7 @@ minibricks/
 8. Deploy v2, then roll back to v1.
 9. Push to the template repo → CI trains, comments metrics and deploys to staging.
 10. Project user: the monitoring page shows only their own resources; send shifted data → the drift score rises → their alert fires. Another project's user cannot see any of it.
-11. **Chaos test:** terminate one k3s server EC2 instance and one worker → the API keeps serving, the scheduler leader fails over, the ASG replaces the worker, and an operator alert fires.
+11. **Chaos test:** terminate the worker node that runs the scheduler leader → the API keeps serving, the leader fails over to another replica, the node group replaces the worker, and an operator alert fires.
 12. Stop the agent → the machine shows `offline` and the alert fires.
 13. `terraform destroy` → everything is cleaned up.
 
@@ -324,8 +333,9 @@ GPU workloads, distributed training (Spark, Horovod), multi-tenant billing, a fe
 ## 10. Tech Stack Summary
 | Concern | Choice |
 |---|---|
-| IaC | Terraform (+ optional Packer AMI) |
-| Orchestration | k3s HA (embedded etcd) |
+| IaC | Terraform (no Ansible) |
+| Orchestration | Amazon EKS, managed node group across 3 AZs |
+| Packaging | Helm charts, deployed by ArgoCD |
 | GitOps / CI | ArgoCD / GitHub Actions |
 | API / UI / CLI | FastAPI / React or Streamlit / Typer |
 | DB / storage / registry | RDS PostgreSQL / S3 / ECR |
@@ -335,7 +345,7 @@ GPU workloads, distributed training (Spark, Horovod), multi-tenant billing, a fe
 | Serving | MLflow pyfunc container |
 | Model monitoring | Evidently |
 | Observability | Prometheus, Grafana, Loki, Alertmanager |
-| Secrets | Sealed Secrets / SOPS, k3s secrets encryption |
+| Secrets | EKS envelope encryption (KMS), Terraform-written bootstrap secrets, Fernet for project secrets |
 | Image build / scan | Kaniko / Trivy |
 
 ---
@@ -349,15 +359,15 @@ Format: **Decision** → *Why* → *Alternatives rejected (and why)* → *Trade-
 - **Rejected:** multi-tenant SaaS (needs billing, metering and strong isolation between customers: weeks of work); a single team (no access control to demo).
 - **Trade-off:** isolation is based on namespaces, not hard multi-tenancy.
 
-### D2. Control plane on k3s, not plain Docker Compose on VMs
-- **Why:** Kubernetes provides scheduling, self-healing, rolling updates, HPA and namespaces, which supply the serverless isolation for free. k3s is lightweight (a single binary, low RAM), runs on t3.medium and supports HA with embedded etcd.
-- **Rejected:** **EKS** costs about $73 per month for the control plane alone and hides the HA work you want to show. **Docker Compose** has no multi-node scheduling or self-healing. **Nomad** is a good tool but has a smaller ecosystem (Helm charts, operators).
-- **Trade-off:** you operate the Kubernetes control plane yourself (upgrades, etcd backups).
+### D2. Control plane on Amazon EKS (revised: was k3s)
+- **Why:** Kubernetes provides scheduling, self-healing, rolling updates, HPA and namespaces, which supply the serverless isolation for free. **EKS** runs the API servers and etcd for us across three AZs, upgrades are one Terraform change, and it integrates natively with IAM (Pod Identity), NLBs (AWS Load Balancer Controller) and EBS volumes. It is also what production MLOps platforms on AWS actually run on.
+- **Rejected:** **k3s on EC2** (the original choice: cheaper, but we would operate etcd, certificates, upgrades and node bootstrap ourselves, which needs configuration management such as Ansible and takes time away from the platform); **Docker Compose** (no multi-node scheduling or self-healing); **Nomad** (smaller ecosystem of Helm charts and operators).
+- **Trade-off:** the control plane costs $0.10 per hour (about $2.40 per day), and the etcd/consensus layer is managed by AWS rather than demonstrated by us. The HA story moves to the workload layer: several worker nodes, replicated stateless services, leader election and a node-failure chaos test.
 
-### D3. Distributed control plane: 3 k3s servers across 3 AZs, plus a worker ASG
-- **Why:** etcd needs an **odd number of members** to keep a quorum: with 3 servers, 1 can fail. Spreading them over AZs survives the loss of one data center. Separating workers lets you scale workloads without touching the control plane.
-- **Rejected:** 2 servers (no fault tolerance: losing 1 of 2 breaks the quorum); 5 servers (more cost with no benefit at this scale); external datastore mode with RDS as the k3s backend (simpler, but less to show about distributed consensus).
-- **Trade-off:** about 3× the cost of a single node; cross-AZ traffic costs.
+### D3. Multi-node, multi-AZ worker pool: an EKS managed node group of 3 × t3.large (revised)
+- **Why:** three nodes in three AZs survive the loss of a node or a whole AZ. A managed node group replaces failed nodes, drains nodes during upgrades and needs no hand-written bootstrap. t3.large (2 vCPU, 8 GiB, 35 pods per node with the VPC CNI) fits the platform services plus a few serverless runs; t3.medium is limited to 17 pods per node, which the platform alone would nearly fill.
+- **Rejected:** a single node (no fault tolerance); spot instances (cheaper, but a reclaimed node in the middle of a demo hurts more than it saves; a STRETCH option for runner capacity); Fargate (no DaemonSets, so no image pre-puller and slower cold starts); Karpenter (better bin-packing, but more moving parts than a fixed pool needs).
+- **Trade-off:** about $6 per day for on-demand nodes, plus cross-AZ data transfer.
 
 ### D4. Stateless API with leader election for the scheduler
 - **Why:** any API replica can handle a request, so you can scale out and survive node loss. Tasks that must run only once (the scheduler loop, reconcilers, the drift cron) take a **Kubernetes `Lease`**, so exactly one replica runs them and another takes over within seconds if it dies.
@@ -389,7 +399,7 @@ Format: **Decision** → *Why* → *Alternatives rejected (and why)* → *Trade-
 - **Trade-off:** you write and maintain the agent; log and metric delivery is push-based.
 
 ### D10. Terraform runs as a Kubernetes Job, with one state file per machine
-- **Why:** a Job is isolated, retryable and observable, and does not block the API. One state file per machine means a failed or destroyed machine cannot corrupt the others, and destroying a machine is one command. The S3 backend with DynamoDB locking prevents concurrent applies.
+- **Why:** a Job is isolated, retryable and observable, and does not block the API. One state file per machine means a failed or destroyed machine cannot corrupt the others, and destroying a machine is one command. The S3 backend with S3-native locking (`use_lockfile`, which replaced DynamoDB locking in Terraform 1.10+) prevents concurrent applies.
 - **Rejected:** Terraform inside the API process (blocks the process; crashes leave locks behind); one state file per project (one bad apply affects every machine in the project); calling boto3 directly (loses the IaC story the course wants and loses drift detection).
 - **Trade-off:** a Terraform run is slower than an API call (about 1–2 min for each machine).
 
@@ -433,3 +443,13 @@ Format: **Decision** → *Why* → *Alternatives rejected (and why)* → *Trade-
 ### D19. Focus on CPU only (traditional ML and light deep learning)
 - **Why:** it matches the target workload, keeps instances cheap (t3/c6i), and removes GPU drivers, device plugins and CUDA images from the scope.
 - **Trade-off:** the platform cannot train large deep learning models. That is documented as out of scope.
+
+### D20. Terraform installs ArgoCD and the cluster add-ons; no Ansible
+- **Why:** with EKS and managed node groups there are no servers to configure by hand, so configuration management adds nothing. Terraform creates the cluster, then installs the pieces that need AWS identities (AWS Load Balancer Controller, EBS CSI driver, ArgoCD with its repository credentials and the root app-of-apps). From there **ArgoCD owns every in-cluster application** (Traefik, MLflow, the platform chart), so day-2 changes are Git commits.
+- **Rejected:** Ansible playbooks (nothing to configure: nodes come from an EKS-optimized AMI); installing every chart from Terraform (no drift correction, and every app change would need a Terraform apply).
+- **Trade-off:** two tools own different layers; the boundary is documented: Terraform stops at "ArgoCD is running and points at Git".
+
+### D21. EKS Pod Identity for workload IAM, scoped by namespace session tags
+- **Why:** each platform service account (API, MLflow, Kaniko, Terraform runner) maps to its own least-privilege IAM role with no keys in the cluster. Runner pods in project namespaces share one runner role whose S3 policy uses the `kubernetes-namespace` session tag, so a run can only reach its own project's S3 prefix.
+- **Rejected:** IRSA (needs an OIDC provider and per-role trust policy edits; Pod Identity is the newer, simpler mechanism); node instance-profile permissions (every pod would get every permission).
+- **Trade-off:** the API must create a Pod Identity association whenever it creates a project namespace.
