@@ -26,6 +26,7 @@ from app.models.runs import CANCELLED, FAILED, KIND_JOB, RUNNING, SUCCEEDED, TER
 from app.scheduler.queue import claim_for_machine, release_machine_if_idle
 from app.security import PREFIX_AGENT, new_opaque_token, sha256
 from app.services.lifecycle import on_run_finished, secret_values, store_logs
+from app.services.registry import registry_auth
 
 router = APIRouter(prefix="/agent/v1", tags=["agent"])
 
@@ -164,6 +165,9 @@ def _try_claim(machine_id: uuid.UUID) -> dict | None:
             _precreate_mlflow_run(db, run, db.get(Project, run.project_id))
         payload = claim_payload(db, run)
         db.commit()
+        auth = registry_auth(payload["image"]) or registry_auth(payload["extra"].get("destination", ""))
+        if auth:
+            payload["registry_auth"] = auth
         return {"run": payload}
 
 

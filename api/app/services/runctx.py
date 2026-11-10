@@ -147,9 +147,9 @@ def build_payload(db: Session, run: Run) -> RunPayload:
             env["MB_EXTRA_REQUIREMENTS"] = spec["requirements"]
         if serverless:
             payload.extra["workspace_claim"] = f"ws-{str(run.created_by).replace('-', '')[:12]}"
-        else:
-            env["MB_WORKSPACE_S3_URI"] = (
-                f"s3://{s.s3_artifacts_bucket}/{project.slug}/workspaces/{run.created_by}"
+        else:  # a docker volume on the machine, kept between servers of the same person
+            payload.extra["workspace_volume"] = (
+                f"mb-ws-{project.slug}-{str(run.created_by).replace('-', '')[:12]}"
             )
         payload.extra["base_url"] = env["MB_NOTEBOOK_BASE_URL"]
     elif run.kind == KIND_SERVING:

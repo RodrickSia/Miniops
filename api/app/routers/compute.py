@@ -76,7 +76,7 @@ class RegistrationOut(BaseModel):
 def install_command(token: str) -> str:
     s = get_settings()
     return (
-        "docker run -d --name minibricks-agent --restart=always "
+        "docker run -d --name minibricks-agent --restart=always --network host "
         "-v /var/run/docker.sock:/var/run/docker.sock -v minibricks-agent:/var/lib/minibricks "
         f"{s.agent_image_ref} --url {s.public_url} --token {token}"
     )
