@@ -1,0 +1,34 @@
+[project]
+name = "minibricks-agent"
+version = "0.1.0"
+description = "MiniBricks agent: runs platform work on bring-your-own machines with outbound-only connections"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28",
+    "docker>=7.1",
+    "psutil>=6.1",
+]
+
+[project.scripts]
+minibricks-agent = "minibricks_agent.main:main"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["minibricks_agent"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
