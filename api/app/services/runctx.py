@@ -35,7 +35,7 @@ def notebook_base_url(project: Project, run: Run) -> str:
 def _common_env(project: Project, run: Run, serverless: bool) -> tuple[dict[str, str], dict[str, str]]:
     s = get_settings()
     storage = get_storage()
-    api_url = s.internal_url if serverless else s.public_url
+    api_url = s.internal_url if serverless else s.machine_base_url
     env = {
         "MB_RUN_ID": str(run.id),
         "MB_RUN_NAME": run.name,
@@ -49,7 +49,7 @@ def _common_env(project: Project, run: Run, serverless: bool) -> tuple[dict[str,
     if serverless:
         env["MLFLOW_TRACKING_URI"] = s.runner_mlflow_uri
     else:
-        env["MLFLOW_TRACKING_URI"] = s.public_url.rstrip("/") + s.mlflow_public_path
+        env["MLFLOW_TRACKING_URI"] = s.machine_base_url + s.mlflow_public_path
         secret_env["MLFLOW_TRACKING_TOKEN"] = secret_env["MB_TOKEN"]  # accepted by the /mlflow ForwardAuth
     if serverless and s.runner_s3_access_key_id:  # local development with MinIO
         secret_env["AWS_ACCESS_KEY_ID"] = s.runner_s3_access_key_id
@@ -192,7 +192,7 @@ def build_payload(db: Session, run: Run) -> RunPayload:
                 "TF_VAR_region": spec["region"],
                 "TF_VAR_instance_type": spec["instance_type"],
                 "TF_VAR_role_arn": spec["role_arn"],
-                "TF_VAR_api_url": s.public_url,
+                "TF_VAR_api_url": s.machine_base_url,
                 "TF_VAR_agent_image": s.agent_image_ref,
                 "TF_VAR_labels": ",".join(spec.get("labels") or ["runner"]),
             }

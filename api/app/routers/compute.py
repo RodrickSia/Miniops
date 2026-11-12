@@ -75,10 +75,17 @@ class RegistrationOut(BaseModel):
 
 def install_command(token: str) -> str:
     s = get_settings()
+    # Real machines use host networking, so published run ports are reachable at the machine's address.
+    # In local development the agent and its runs join the compose network instead.
+    network = (
+        f"--network {s.agent_docker_network} -e MB_AGENT_NETWORK={s.agent_docker_network}"
+        if s.agent_docker_network
+        else "--network host"
+    )
     return (
-        "docker run -d --name minibricks-agent --restart=always --network host "
+        f"docker run -d --name minibricks-agent --restart=always {network} "
         "-v /var/run/docker.sock:/var/run/docker.sock -v minibricks-agent:/var/lib/minibricks "
-        f"{s.agent_image_ref} --url {s.public_url} --token {token}"
+        f"{s.agent_image_ref} --url {s.machine_base_url} --token {token}"
     )
 
 

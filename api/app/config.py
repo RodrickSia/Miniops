@@ -32,8 +32,13 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
 
     # --- URLs -----------------------------------------------------------------------------
-    public_url: str = "http://localhost:8080"  # what browsers, agents and CI use
+    public_url: str = "http://localhost:8080"  # what browsers and CI use
     internal_url: str = "http://minibricks-api.minibricks.svc.cluster.local:8000"  # what runner pods use
+    # What agents, and the runs they start, use to reach the platform. Defaults to public_url; the local
+    # compose stack sets the gateway's address on the shared docker network instead.
+    machine_url: str = ""
+    # Docker network for agents in local development ("" = host networking, as on real machines).
+    agent_docker_network: str = ""
 
     # --- object storage -------------------------------------------------------------------
     s3_endpoint_url: str | None = None  # MinIO in local dev; empty on AWS
@@ -45,7 +50,8 @@ class Settings(BaseSettings):
     runner_s3_secret_access_key: str = ""
 
     # --- MLflow ---------------------------------------------------------------------------
-    mlflow_tracking_uri: str = "http://localhost:5000"  # API -> MLflow
+    # API -> MLflow. The server runs with --static-prefix /mlflow, so the UI and REST API share one path.
+    mlflow_tracking_uri: str = "http://localhost:5000/mlflow"
     mlflow_runner_uri: str = ""  # injected into serverless runs; defaults to mlflow_tracking_uri
     mlflow_public_path: str = "/mlflow"  # UI link prefix, served behind ForwardAuth
 
@@ -103,6 +109,10 @@ class Settings(BaseSettings):
 
     @property
     def runner_mlflow_uri(self) -> str:
+    @property
+    def machine_base_url(self) -> str:
+        return (self.machine_url or self.public_url).rstrip("/")
+
         return self.mlflow_runner_uri or self.mlflow_tracking_uri
 
     @property
