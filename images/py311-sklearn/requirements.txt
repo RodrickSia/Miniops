@@ -1,0 +1,19 @@
+# Base environment "py311-sklearn". MLflow matches the tracking server's version.
+mlflow==3.18.1
+scikit-learn>=1.6
+pandas>=2.2
+numpy>=2.1
+scipy>=1.14
+matplotlib>=3.9
+seaborn>=0.13
+pyarrow>=18
+boto3>=1.35
+requests>=2.32
+# notebooks
+jupyterlab>=4.3
+ipykernel>=6.29
+ipywidgets>=8.1
+# serving
+fastapi>=0.115
+uvicorn[standard]>=0.32
+prometheus-client>=0.21
