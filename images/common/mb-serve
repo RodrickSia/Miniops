@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# mb-serve: REST endpoint for a registered MLflow model (FR-8). See mb_serving.py.
+set -euo pipefail
+exec uvicorn mb_serving:app --host 0.0.0.0 --port "${MB_SERVING_PORT:-8080}" --workers 1 --no-access-log --app-dir /opt/minibricks

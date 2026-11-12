@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# mb-notebook: JupyterLab behind the platform's authenticated proxy (FR-4).
+# The platform injects the base URL and a per-server token; only the API proxy knows the token.
+set -euo pipefail
+
+if [ -n "${MB_EXTRA_REQUIREMENTS:-}" ]; then
+  printf '%s\n' "$MB_EXTRA_REQUIREMENTS" > /tmp/extra-requirements.txt
+  pip install --quiet --disable-pip-version-check -r /tmp/extra-requirements.txt \
+    || echo "[mb-notebook] some extra requirements failed to install"
+fi
+
+# create the notebook experiment up front so mlflow.start_run() works without set_experiment()
+python - <<'PY' || echo "[mb-notebook] MLflow is not reachable yet"
+import os, mlflow
+if os.environ.get("MLFLOW_EXPERIMENT_NAME"):
+    mlflow.set_experiment(os.environ["MLFLOW_EXPERIMENT_NAME"])
+PY
+
+IDLE="${MB_NOTEBOOK_IDLE_SECONDS:-3600}"
+exec jupyter lab --no-browser --ip=0.0.0.0 --port=8888 \
+  --ServerApp.base_url="${MB_NOTEBOOK_BASE_URL:-/}" \
+  --IdentityProvider.token="${MB_NOTEBOOK_TOKEN:?MB_NOTEBOOK_TOKEN is required}" \
+  --ServerApp.allow_origin='*' \
+  --ServerApp.allow_remote_access=True \
+  --ServerApp.trust_xheaders=True \
+  --ServerApp.root_dir=/workspace \
+  --ServerApp.shutdown_no_activity_timeout="$IDLE" \
+  --MappingKernelManager.cull_idle_timeout="$IDLE" \
+  --MappingKernelManager.cull_interval=60 \
+  --MappingKernelManager.cull_connected=True \
+  --LabApp.check_for_updates_class=jupyterlab.NeverCheckForUpdate

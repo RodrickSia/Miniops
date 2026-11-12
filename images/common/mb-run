@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""mb-run: prepares a job's workspace and runs its entrypoint (FR-5.1).
+
+1. fetch the source: inline code, an uploaded bundle or a git repository (the commit is reported for lineage)
+2. install extra requirements and the project's requirements.txt
+3. download the attached dataset version to /workspace/data
+4. run the entrypoint with MLflow pointed at the run the platform created for this job
+5. close that MLflow run if the code did not
+"""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import tarfile
+import urllib.request
+from pathlib import Path
+
+WORK = Path(os.environ.get("MB_WORKDIR", "/workspace"))
+SRC = WORK / "src"
+
+
+def log(message: str) -> None:
+    print(f"[mb-run] {message}", flush=True)
+
+
+def platform(method: str, path: str, body: dict | None = None):
+    """Call the platform with this run's token (lineage reports); failures are not fatal."""
+    api, token = os.environ.get("MB_API_URL"), os.environ.get("MB_TOKEN")
+    if not api or not token:
+        return None
+    request = urllib.request.Request(
+        api.rstrip("/") + path,
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as resp:
+            return json.loads(resp.read() or b"null")
+    except Exception as exc:  # noqa: BLE001
+        log(f"could not report to the platform ({path}): {exc}")
+        return None
+
+
+def download(url: str, dest: Path) -> None:
+    with urllib.request.urlopen(url, timeout=600) as resp, open(dest, "wb") as fh:
+        while chunk := resp.read(1 << 20):
+            fh.write(chunk)
+
+
+def fetch_source() -> None:
+    kind = os.environ.get("MB_SOURCE_TYPE", "inline")
+    SRC.mkdir(parents=True, exist_ok=True)
+    if kind == "inline":
+        (SRC / "main.py").write_text(os.environ.get("MB_SOURCE_CODE", ""))
+    elif kind == "bundle":
+        archive = WORK / "source.tar.gz"
+        download(os.environ["MB_SOURCE_URL"], archive)
+        with tarfile.open(archive) as tar:
+            tar.extractall(SRC, filter="data")
+        archive.unlink()
+    elif kind == "git":
+        url, ref = os.environ["MB_GIT_URL"], os.environ.get("MB_GIT_REF") or "main"
+        log(f"cloning {url} at {ref}")
+        shallow = subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", ref, url, str(SRC)])
+        if shallow.returncode != 0:  # a commit SHA rather than a branch or tag
+            subprocess.run(["git", "clone", "--quiet", url, str(SRC)], check=True)
+            subprocess.run(["git", "-C", str(SRC), "checkout", "--quiet", ref], check=True)
+        commit = subprocess.run(
+            ["git", "-C", str(SRC), "rev-parse", "HEAD"], capture_output=True, text=True
+        ).stdout.strip()
+        if commit:
+            os.environ["MB_GIT_COMMIT"] = commit
+            log(f"at commit {commit}")
+            platform("POST", "/api/run/report", {"git_commit": commit})
+
+
+def install_requirements() -> None:
+    files = []
+    extra = os.environ.get("MB_EXTRA_REQUIREMENTS", "").strip()
+    if extra:
+        path = WORK / "extra-requirements.txt"
+        path.write_text(extra + "\n")
+        files.append(path)
+    if (SRC / "requirements.txt").exists():
+        files.append(SRC / "requirements.txt")
+    for path in files:
+        log(f"installing {path.name}")
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", str(path)],
+            check=True,
+        )
+
+
+def fetch_dataset() -> None:
+    url = os.environ.get("MB_DATASET_URL")
+    if not url:
+        return
+    data_dir = WORK / "data"
+    data_dir.mkdir(exist_ok=True)
+    dest = data_dir / os.environ.get("MB_DATASET_FILENAME", "dataset")
+    log(f"downloading dataset {os.environ.get('MB_DATASET_NAME')} v{os.environ.get('MB_DATASET_VERSION')}")
+    download(url, dest)
+    os.environ["MB_DATASET_PATH"] = str(dest)
+
+
+def mlflow_client(params: dict):
+    run_id = os.environ.get("MLFLOW_RUN_ID")
+    if not run_id:
+        return None
+    try:
+        from mlflow import MlflowClient
+
+        client = MlflowClient()
+        for key, value in params.items():
+            client.log_param(run_id, key, value)
+        tags = {"mb.run_id": os.environ.get("MB_RUN_ID", ""), "mb.project": os.environ.get("MB_PROJECT", "")}
+        if os.environ.get("MB_GIT_COMMIT"):
+            tags["mlflow.source.git.commit"] = os.environ["MB_GIT_COMMIT"]
+        if os.environ.get("MB_DATASET_NAME"):
+            tags["mb.dataset"] = f"{os.environ['MB_DATASET_NAME']}:v{os.environ.get('MB_DATASET_VERSION')}"
+            tags["mb.dataset_md5"] = os.environ.get("MB_DATASET_MD5", "")
+        for key, value in tags.items():
+            client.set_tag(run_id, key, value)
+        return client
+    except Exception as exc:  # noqa: BLE001
+        log(f"MLflow is not reachable, continuing without it: {exc}")
+        return None
+
+
+def close_mlflow_run(client, succeeded: bool) -> None:
+    run_id = os.environ.get("MLFLOW_RUN_ID")
+    if client is None or not run_id:
+        return
+    try:
+        if client.get_run(run_id).info.status == "RUNNING":
+            client.set_terminated(run_id, "FINISHED" if succeeded else "FAILED")
+    except Exception as exc:  # noqa: BLE001
+        log(f"could not close the MLflow run: {exc}")
+
+
+def main() -> int:
+    params = json.loads(os.environ.get("MB_PARAMS") or "{}")
+    try:
+        fetch_source()
+        install_requirements()
+        fetch_dataset()
+    except Exception as exc:  # noqa: BLE001
+        log(f"setup failed: {exc}")
+        close_mlflow_run(mlflow_client({}), succeeded=False)
+        return 1
+    client = mlflow_client(params)
+    for key, value in params.items():
+        os.environ[f"MB_PARAM_{key.upper()}"] = str(value)
+    entrypoint = os.environ.get("MB_ENTRYPOINT", "python main.py")
+    log(f"running: {entrypoint}")
+    child = subprocess.Popen(["bash", "-c", entrypoint], cwd=SRC)
+    signal.signal(signal.SIGTERM, lambda *_: child.terminate())
+    code = child.wait()
+    close_mlflow_run(client, succeeded=code == 0)
+    log(f"finished with exit code {code}")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
