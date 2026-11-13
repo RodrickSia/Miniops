@@ -98,34 +98,53 @@ class ItemPatch(BaseModel):
     attach: bool = False
 
 
+def _cell(kind: str, source: str) -> dict:
+    if kind == "markdown":
+        return {"cell_type": "markdown", "metadata": {}, "source": source}
+    return {"cell_type": "code", "metadata": {}, "outputs": [], "execution_count": None, "source": source}
+
+
+# Every new project starts with this runnable example.
 QUICKSTART = {
     "cells": [
-        {
-            "cell_type": "markdown",
-            "metadata": {},
-            "source": "# Quickstart\n\nTrain a classifier with MLflow autologging. Attach this notebook to a "
-            "notebook server, then run each cell with **Shift+Enter**. Runs appear under *Experiments*.",
-        },
-        {
-            "cell_type": "code",
-            "metadata": {},
-            "outputs": [],
-            "execution_count": None,
-            "source": "import mlflow\nfrom sklearn.datasets import load_wine\nfrom sklearn.ensemble import "
-            "RandomForestClassifier\nfrom sklearn.model_selection import train_test_split\n\nmlflow.autolog()\n"
-            "X, y = load_wine(return_X_y=True, as_frame=True)\nX_train, X_test, y_train, y_test = "
-            "train_test_split(X, y, test_size=0.25, random_state=42)\nX_train.head()",
-        },
-        {
-            "cell_type": "code",
-            "metadata": {},
-            "outputs": [],
-            "execution_count": None,
-            "source": 'with mlflow.start_run(run_name="wine-forest") as run:\n    model = RandomForestClassifier('
-            "n_estimators=200, max_depth=6, random_state=42)\n    model.fit(X_train, y_train)\n    accuracy = "
-            'model.score(X_test, y_test)\n    mlflow.log_metric("accuracy", accuracy)\n\nprint(f"accuracy '
-            '{accuracy:.3f}, MLflow run {run.info.run_id}")',
-        },
+        _cell(
+            "markdown",
+            "# Quickstart\n\nTrain a classifier and track it in MLflow. Attach compute with **Connect** in the "
+            "toolbar, then press **Shift+Enter** to run a cell, or **Run all**. Runs appear under *Experiments*, "
+            "where you can register the model.",
+        ),
+        _cell(
+            "code",
+            "import mlflow\nimport pandas as pd\nfrom sklearn.datasets import load_wine\n"
+            "from sklearn.ensemble import RandomForestClassifier\nfrom sklearn.metrics import accuracy_score, f1_score\n"
+            "from sklearn.model_selection import train_test_split\n\n"
+            "X, y = load_wine(return_X_y=True, as_frame=True)\n"
+            "X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42, stratify=y)\n"
+            "X_train.describe().T.round(2).head(8)",
+        ),
+        _cell(
+            "markdown",
+            "## Train and log a run\n\nParameters, metrics and the model go to this project's MLflow.",
+        ),
+        _cell(
+            "code",
+            'with mlflow.start_run(run_name="wine-forest") as run:\n'
+            '    params = {"n_estimators": 200, "max_depth": 6}\n'
+            "    model = RandomForestClassifier(**params, random_state=42).fit(X_train, y_train)\n"
+            "    pred = model.predict(X_test)\n"
+            "    mlflow.log_params(params)\n"
+            '    mlflow.log_metrics({"accuracy": accuracy_score(y_test, pred), "f1": f1_score(y_test, pred, average="macro")})\n'
+            "    # tree models are stored with skops; trusting their node storage is explicit\n"
+            "    mlflow.sklearn.log_model(\n"
+            '        model, name="model", input_example=X_test.head(2), skops_trusted_types=["sklearn.tree._tree.Tree"]\n'
+            "    )\n\n"
+            'print(f"accuracy {accuracy_score(y_test, pred):.3f} · MLflow run {run.info.run_id}")',
+        ),
+        _cell(
+            "code",
+            "importances = pd.Series(model.feature_importances_, index=X.columns).nlargest(8)\n"
+            'importances.sort_values().plot.barh(figsize=(6, 3.2), title="Feature importance");',
+        ),
     ],
     "metadata": empty_notebook()["metadata"],
     "nbformat": 4,
