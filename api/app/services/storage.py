@@ -9,18 +9,23 @@ from botocore.config import Config
 from app.config import get_settings
 
 
+def _client(endpoint_url: str | None):
+    s = get_settings()
+    return boto3.client(
+        "s3",
+        endpoint_url=endpoint_url,
+        region_name=s.s3_region,
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path" if endpoint_url else "auto"}),
+    )
+
+
 class Storage:
     def __init__(self) -> None:
         s = get_settings()
         self.settings = s
-        self.client = boto3.client(
-            "s3",
-            endpoint_url=s.s3_endpoint_url,
-            region_name=s.s3_region,
-            config=Config(
-                signature_version="s3v4", s3={"addressing_style": "path" if s.s3_endpoint_url else "auto"}
-            ),
-        )
+        self.client = _client(s.s3_endpoint_url)
+        # Presigning is local computation, so this client never has to reach its endpoint.
+        self.public_client = _client(s.s3_public_endpoint_url) if s.s3_public_endpoint_url else self.client
 
     # keys ------------------------------------------------------------------------------------
     @staticmethod
@@ -55,11 +60,15 @@ class Storage:
     def read_all(self, bucket: str, key: str) -> bytes:
         return self.client.get_object(Bucket=bucket, Key=key)["Body"].read()
 
-    def presign_get(self, bucket: str, key: str, expires: int = 86_400, filename: str | None = None) -> str:
+    def presign_get(
+        self, bucket: str, key: str, expires: int = 86_400, filename: str | None = None, public: bool = False
+    ) -> str:
+        """A time-limited download URL. public=True for URLs opened by browsers rather than runs."""
         params = {"Bucket": bucket, "Key": key}
         if filename:
             params["ResponseContentDisposition"] = f'attachment; filename="{filename}"'
-        return self.client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
+        client = self.public_client if public else self.client
+        return client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
 
 
 _override: Storage | None = None

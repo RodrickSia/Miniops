@@ -283,7 +283,8 @@ def download(
     ds = _dataset(db, access, name)
     v = _version(db, ds, version)
     key = get_storage().dvc_key(access.project.slug, v.md5)
-    return {"url": get_storage().presign_get(s.s3_data_bucket, key, expires=3600, filename=v.filename)}
+    url = get_storage().presign_get(s.s3_data_bucket, key, expires=3600, filename=v.filename, public=True)
+    return {"url": url}
 
 
 @router.get("/datasets/{name}/versions/{version}/dvc", response_class=PlainTextResponse)

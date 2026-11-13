@@ -42,6 +42,8 @@ class Settings(BaseSettings):
 
     # --- object storage -------------------------------------------------------------------
     s3_endpoint_url: str | None = None  # MinIO in local dev; empty on AWS
+    s3_public_endpoint_url: str | None = None  # endpoint in presigned URLs handed to browsers (local dev)
+    s3_create_buckets: bool = False  # local dev: create the buckets at startup when using a custom endpoint
     s3_region: str = "us-east-1"
     s3_artifacts_bucket: str = "minibricks-artifacts"
     s3_data_bucket: str = "minibricks-data"
@@ -108,11 +110,11 @@ class Settings(BaseSettings):
         return self.env_image_repository or f"{self.image_registry}/envs"
 
     @property
-    def runner_mlflow_uri(self) -> str:
-    @property
     def machine_base_url(self) -> str:
         return (self.machine_url or self.public_url).rstrip("/")
 
+    @property
+    def runner_mlflow_uri(self) -> str:
         return self.mlflow_runner_uri or self.mlflow_tracking_uri
 
     @property
