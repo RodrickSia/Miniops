@@ -27,5 +27,6 @@ RUN pip install --upgrade pip && pip install -r /tmp/requirements.txt
 
 COPY common/mb-run common/mb-notebook common/mb-serve /opt/minibricks/bin/
 COPY common/mb_serving.py /opt/minibricks/
+COPY common/ipython_kernel_config.py /opt/venv/etc/ipython/ipython_kernel_config.py
 WORKDIR /workspace
 CMD ["bash"]

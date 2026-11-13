@@ -16,6 +16,9 @@ if os.environ.get("MLFLOW_EXPERIMENT_NAME"):
     mlflow.set_experiment(os.environ["MLFLOW_EXPERIMENT_NAME"])
 PY
 
+# The image defaults to the headless Agg backend for jobs; kernels should draw figures inline instead.
+unset MPLBACKEND
+
 IDLE="${MB_NOTEBOOK_IDLE_SECONDS:-3600}"
 exec jupyter lab --no-browser --ip=0.0.0.0 --port=8888 \
   --ServerApp.base_url="${MB_NOTEBOOK_BASE_URL:-/}" \
