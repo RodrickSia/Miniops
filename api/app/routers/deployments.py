@@ -360,24 +360,37 @@ class TestIn(BaseModel):
     payload: dict
 
 
+def _resolve_for_test(request: Request, project: str, name: str) -> tuple[str, str, str]:
+    """Upstream address, API key and route prefix of a running endpoint the caller may use."""
+    from app.deps import extract_token, resolve_access, user_from_token
+
+    with session_scope() as db:
+        user = user_from_token(db, extract_token(request))
+        if user is None:
+            raise HTTPException(401, "Sign in to continue.")
+        access = resolve_access(db, user, project)
+        dep = _dep(db, access, name)
+        upstream = upstream_for(db, access.project, dep)
+        if upstream is None:
+            raise HTTPException(409, "The endpoint has no running replica yet.")
+        return upstream, decrypt(dep.api_key_encrypted), f"/serving/{access.project.slug}/{dep.name}"
+
+
+@router.get("/api/projects/{project}/deployments/{name}/example")
+async def endpoint_example(name: str, project: str, request: Request):
+    """The model's saved input example as a request body, to prefill the UI's test panel."""
+    upstream, key, root = await asyncio.to_thread(_resolve_for_test, request, project, name)
+    try:
+        resp = await client().get(f"{upstream}{root}/example", headers={"Authorization": f"Bearer {key}"})
+        return {"payload": resp.json().get("payload") if resp.status_code == 200 else None}
+    except (httpx.HTTPError, ValueError, AttributeError):  # older serving images have no /example
+        return {"payload": None}
+
+
 @router.post("/api/projects/{project}/deployments/{name}/test")
 async def test_endpoint(name: str, body: TestIn, project: str, request: Request):
     """Call the endpoint from the UI's test panel, server-side, with the endpoint's own key."""
-    from app.deps import extract_token, resolve_access, user_from_token
-
-    def resolve():
-        with session_scope() as db:
-            user = user_from_token(db, extract_token(request))
-            if user is None:
-                raise HTTPException(401, "Sign in to continue.")
-            access = resolve_access(db, user, project)
-            dep = _dep(db, access, name)
-            upstream = upstream_for(db, access.project, dep)
-            if upstream is None:
-                raise HTTPException(409, "The endpoint has no running replica yet.")
-            return upstream, decrypt(dep.api_key_encrypted), f"/serving/{access.project.slug}/{dep.name}"
-
-    upstream, key, root = await asyncio.to_thread(resolve)
+    upstream, key, root = await asyncio.to_thread(_resolve_for_test, request, project, name)
     started = time.perf_counter()
     try:
         resp = await client().post(

@@ -1,5 +1,7 @@
 """Serving endpoints: deploy, rolling update, rollback, key rotation (FR-8)."""
 
+import httpx
+import pytest
 from sqlalchemy import select
 
 from app.db import session_scope
@@ -123,3 +125,73 @@ def test_deploy_to_a_byo_serving_machine(client, mlflow):
         assert db.scalar(
             select(Run).where(Run.kind == "serving", Run.cancel_requested.is_(False))
         ).address.endswith("18081")
+
+
+class _Upstream:
+    """Stands in for the shared httpx client the API uses to reach serving replicas."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls: list[tuple[str, dict]] = []
+
+    async def get(self, url, headers=None):
+        self.calls.append((url, headers or {}))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        (httpx.Response(200, json={"payload": {"inputs": [[1, 2]]}}), {"inputs": [[1, 2]]}),
+        (httpx.Response(404, json={"detail": "Not Found"}), None),  # serving image without /example
+        (httpx.ConnectError("refused"), None),
+    ],
+)
+def test_endpoint_example_is_fetched_with_the_endpoint_key(client, mlflow, monkeypatch, reply, expected):
+    alice = signup(client, "alice")
+    slug = make_project(client, alice)["slug"]
+    _model_with_versions(client, alice, mlflow, slug, n=1)
+    machine = client.post(
+        f"/api/projects/{slug}/machines",
+        json={"name": "edge-box", "type": "self_hosted", "labels": ["serving"]},
+        headers=alice,
+    ).json()
+    agent_token = client.post(
+        "/agent/v1/register", json={"registration_token": machine["registration_token"]}
+    ).json()["agent_token"]
+    agent = {"Authorization": f"Bearer {agent_token}"}
+    created = client.post(
+        f"/api/projects/{slug}/deployments",
+        json={
+            "name": "edge",
+            "model": "churn",
+            "version": "1",
+            "compute": {"type": "machine", "machine_id": machine["machine"]["id"]},
+        },
+        headers=alice,
+    ).json()
+    url = f"/api/projects/{slug}/deployments/edge/example"
+    assert client.get(url, headers=alice).status_code == 409  # no running replica yet
+
+    tick()
+    run = client.get("/agent/v1/claim?wait=0", headers=agent).json()["run"]
+    client.post(
+        f"/agent/v1/runs/{run['id']}/status",
+        json={"status": "running", "address": "10.1.2.3:18080"},
+        headers=agent,
+    )
+    upstream = _Upstream(reply)
+    monkeypatch.setattr("app.routers.deployments.client", lambda: upstream)
+
+    resp = client.get(url, headers=alice)
+    assert resp.status_code == 200 and resp.json() == {"payload": expected}
+    assert upstream.calls == [
+        (
+            f"http://10.1.2.3:18080/serving/{slug}/edge/example",
+            {"Authorization": f"Bearer {created['api_key']}"},
+        )
+    ]
+    outsider = signup(client, "mallory")
+    assert client.get(url, headers=outsider).status_code in (403, 404)
