@@ -10,11 +10,13 @@ known here.
 
 import hashlib
 import hmac
+import json
 import logging
 import os
 import threading
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -41,16 +43,30 @@ LATENCY = Histogram(
 ROWS = Counter("mb_serving_rows_total", "Rows scored")
 LOADED = Gauge("mb_serving_model_loaded", "1 once the model is loaded")
 
-state: dict = {"model": None, "error": None, "loaded_at": None}
+MODEL_DIR = os.environ.get("MB_MODEL_DIR", "/tmp/mb-model")
+
+state: dict = {"model": None, "error": None, "loaded_at": None, "example": None}
+
+
+def read_example(model_dir: str):
+    """The request body MLflow saved with the model's input example (MLflow >= 2.17), if any."""
+    path = Path(model_dir) / "serving_input_example.json"
+    try:
+        return json.loads(path.read_text()) if path.exists() else None
+    except (OSError, ValueError):
+        return None
 
 
 def load_model() -> None:
     started = time.monotonic()
     try:
+        import mlflow.artifacts
         import mlflow.pyfunc
 
         log.info("loading %s", MODEL_URI)
-        state["model"] = mlflow.pyfunc.load_model(MODEL_URI)
+        local = mlflow.artifacts.download_artifacts(artifact_uri=MODEL_URI, dst_path=MODEL_DIR)
+        state["model"] = mlflow.pyfunc.load_model(local)
+        state["example"] = read_example(local)
         state["loaded_at"] = time.time()
         LOADED.set(1)
         log.info("model loaded in %.1fs", time.monotonic() - started)
@@ -146,6 +162,16 @@ def info():
         "error": state["error"],
         "signature": signature,
     }
+
+
+@router.get("/example")
+def example(request: Request):
+    """A request body built from the model's input example. Example rows come from training data, so
+    this needs the key like /predict does."""
+    check_key(request)
+    if state["model"] is None:
+        raise HTTPException(503, state["error"] or "The model is still loading.")
+    return {"payload": state["example"]}
 
 
 @probes.get("/health")
