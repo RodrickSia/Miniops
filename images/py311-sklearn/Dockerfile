@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1.7
-# Base environment "py311-sklearn": Python 3.11, scikit-learn, MLflow, JupyterLab and the platform's
-# entrypoints (mb-run, mb-notebook, mb-serve). Build context: images/
+# Base environment "py311-sklearn" (FR-3.1): Python 3.11 with scikit-learn, XGBoost, LightGBM, pandas, MLflow,
+# DVC and JupyterLab, plus the platform's entrypoints (mb-run, mb-notebook, mb-serve). Build context: images/
 FROM python:3.11-slim
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git curl ca-certificates \
+ && apt-get install -y --no-install-recommends git curl ca-certificates libgomp1 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 1000 --shell /bin/bash mb \
  && mkdir -p /workspace /opt/minibricks/bin \

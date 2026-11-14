@@ -1,6 +1,9 @@
 # Base environment "py311-sklearn". MLflow matches the tracking server's version.
 mlflow==3.18.1
 scikit-learn>=1.6
+# CPU-only XGBoost build: the default wheel pulls in CUDA and NCCL (hundreds of MB) on x86_64
+xgboost-cpu>=3.0
+lightgbm>=4.5
 pandas>=2.2
 numpy>=2.1
 scipy>=1.14
@@ -8,6 +11,7 @@ matplotlib>=3.9
 seaborn>=0.13
 pyarrow>=18
 boto3>=1.35
+dvc[s3]>=3.55
 requests>=2.32
 # notebooks
 jupyterlab>=4.3
