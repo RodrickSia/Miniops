@@ -30,7 +30,7 @@ import { queries } from "@/lib/queries"
 import { qk } from "@/lib/query"
 import type { Project } from "@/lib/types"
 
-/** ⌘K: jump to any page, notebook, dataset, model or recent run of the current project. */
+/** ⌘K: jump to any page, notebook, dataset, model, endpoint or recent run of the current project. */
 export function CommandMenu({
   open,
   onOpenChange,
@@ -61,6 +61,7 @@ export function CommandMenu({
   const items = useQuery({ ...queries.workspace(slug ?? ""), enabled })
   const datasets = useQuery({ ...queries.datasets(slug ?? ""), enabled })
   const models = useQuery({ ...queries.models(slug ?? ""), enabled })
+  const endpoints = useQuery({ ...queries.deployments(slug ?? ""), enabled })
   const runs = useQuery({
     ...queries.runs(slug ?? "", { kind: "job", limit: 8 }),
     enabled,
@@ -124,6 +125,19 @@ export function CommandMenu({
                     <CommandShortcut>
                       v{m.latest_version ?? "–"}
                     </CommandShortcut>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+              <CommandGroup heading="Endpoints">
+                {(endpoints.data ?? []).map((endpoint) => (
+                  <CommandItem
+                    key={endpoint.id}
+                    value={`endpoint ${endpoint.name} ${endpoint.model_name}`}
+                    onSelect={() => go(`${base}/serving/${endpoint.name}`)}
+                  >
+                    <Icon icon={Rocket01Icon} />
+                    <span className="flex-1 truncate">{endpoint.name}</span>
+                    <StatusDot status={endpoint.status} />
                   </CommandItem>
                 ))}
               </CommandGroup>
