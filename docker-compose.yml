@@ -1,0 +1,121 @@
+# MiniBricks local stack: everything except Kubernetes. Runs go to agents (self-hosted machines), which
+# join the "minibricks" network so runs can reach the gateway and S3 by name.
+#
+#   make images   build the platform and base environment images
+#   make up       start the stack on http://localhost:8080
+#   make demo     sign up a demo user and project, register this computer as a machine
+#   make e2e      exercise train -> register -> promote -> deploy -> predict -> rollback
+name: minibricks
+
+x-s3-credentials: &s3-credentials
+  AWS_ACCESS_KEY_ID: minibricks
+  AWS_SECRET_ACCESS_KEY: minibricks-local-secret
+  AWS_REGION: us-east-1
+  AWS_DEFAULT_REGION: us-east-1
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: minibricks
+      POSTGRES_PASSWORD: minibricks
+      POSTGRES_DB: minibricks
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./deploy/local/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U minibricks -d minibricks"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # S3 stand-in (SeaweedFS single-node "mini" mode). Port 8333 is published for presigned downloads.
+  s3:
+    image: chrislusf/seaweedfs:4.55
+    environment:
+      <<: *s3-credentials
+    volumes:
+      - s3:/data
+    ports:
+      - "8333:8333"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8333/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  mlflow:
+    image: minibricks/mlflow:dev
+    build: ./images/mlflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+    environment:
+      <<: *s3-credentials
+      MLFLOW_S3_ENDPOINT_URL: http://s3:8333
+    command:
+      - --host=0.0.0.0
+      - --port=5000
+      - --backend-store-uri=postgresql+psycopg2://minibricks:minibricks@postgres:5432/mlflow
+      - --artifacts-destination=s3://minibricks-artifacts/mlflow
+      - --serve-artifacts
+      - --static-prefix=/mlflow
+      - --allowed-hosts=mlflow:5000,gateway:8080,localhost:8080,127.0.0.1:8080,localhost:5000,127.0.0.1:5000
+      - --cors-allowed-origins=http://localhost:8080
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/mlflow/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  api:
+    image: minibricks/api:dev
+    build: ./api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    environment:
+      <<: *s3-credentials
+      MB_ENV: local
+      MB_DATABASE_URL: postgresql+psycopg://minibricks:minibricks@postgres:5432/minibricks
+      MB_JWT_SECRET: ${MB_JWT_SECRET:-local-development-secret-change-me-0123456789}
+      MB_PUBLIC_URL: http://localhost:8080
+      MB_MACHINE_URL: http://gateway:8080
+      MB_AGENT_DOCKER_NETWORK: minibricks
+      MB_AGENT_IMAGE: minibricks/agent:dev
+      MB_IMAGE_TAG: dev
+      MB_EXECUTION_BACKEND: none
+      MB_LEADER_ELECTION: pg
+      MB_S3_ENDPOINT_URL: http://s3:8333
+      MB_S3_PUBLIC_ENDPOINT_URL: http://localhost:8333
+      MB_S3_CREATE_BUCKETS: "true"
+      MB_MLFLOW_TRACKING_URI: http://mlflow:5000/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/readyz')"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  # The web UI, and the gateway in front of everything (Traefik plays this part on Kubernetes).
+  gateway:
+    image: minibricks/ui:dev
+    build: ./ui
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+volumes:
+  postgres:
+  s3:
+
+networks:
+  default:
+    name: minibricks
