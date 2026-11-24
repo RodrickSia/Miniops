@@ -1,0 +1,68 @@
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+TAG ?= dev
+REGISTRY ?= minibricks
+TEST_PG := mb-test-pg
+
+.PHONY: help images images-torch up demo e2e down clean logs ps ui-dev test test-api test-agent test-cli test-ui
+
+help: ## List the targets
+	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+# --- local stack ---------------------------------------------------------------------------------
+images: ## Build the platform images and the base environments (tag :dev)
+	docker compose build
+	docker build -t $(REGISTRY)/agent:$(TAG) agent
+	docker build -t $(REGISTRY)/py311-sklearn:$(TAG) -f images/py311-sklearn/Dockerfile images
+	docker build -t $(REGISTRY)/serving:$(TAG) -f images/serving/Dockerfile images
+
+images-torch: ## Build the PyTorch (CPU) base environment as well
+	docker build -t $(REGISTRY)/py311-torch-cpu:$(TAG) --build-arg BASE_IMAGE=$(REGISTRY)/py311-sklearn:$(TAG) \
+		-f images/py311-torch-cpu/Dockerfile images
+
+up: ## Start the stack on http://localhost:8080
+	docker compose up -d --wait
+
+demo: up ## Seed a demo user, project and dataset; register this computer as a machine
+	python3 deploy/local/demo.py
+
+e2e: ## Train, register, promote, deploy, predict and roll back against the running stack
+	python3 deploy/local/e2e.py
+
+down: ## Stop the stack, the local agent and the containers it started
+	-@docker rm -f minibricks-agent >/dev/null 2>&1
+	-@docker ps -aq --filter label=io.minibricks.managed=1 | xargs -r docker rm -f >/dev/null
+	docker compose down
+
+clean: down ## Stop everything and delete the data volumes
+	docker compose down -v
+	-@docker volume rm minibricks-agent >/dev/null 2>&1
+
+logs: ## Follow the platform logs
+	docker compose logs -f api gateway mlflow
+
+ps: ## Show the stack and the agent's containers
+	@docker compose ps
+	@docker ps --filter label=io.minibricks.managed=1 --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
+
+ui-dev: ## Run the UI dev server (hot reload) against the running stack
+	cd ui && MB_API_URL=http://localhost:8080 npm run dev
+
+# --- tests ---------------------------------------------------------------------------------------
+test: test-api test-agent test-cli test-ui ## Run every test suite and linter
+
+test-api: ## API: ruff and pytest against a throwaway Postgres
+	@docker start $(TEST_PG) >/dev/null 2>&1 || docker run -d --name $(TEST_PG) -p 55432:5432 \
+		-e POSTGRES_USER=minibricks -e POSTGRES_PASSWORD=minibricks -e POSTGRES_DB=minibricks_test postgres:16-alpine >/dev/null
+	@until docker exec $(TEST_PG) pg_isready -U minibricks -d minibricks_test >/dev/null 2>&1; do sleep 1; done
+	cd api && uv run ruff check app tests && uv run ruff format --check app tests && uv run pytest -q
+
+test-agent: ## Agent: ruff and pytest
+	cd agent && uv run ruff check . && uv run pytest -q
+
+test-cli: ## CLI: ruff and pytest
+	cd cli && uv run ruff check . && uv run pytest -q
+
+test-ui: ## UI: type-check, lint and production build
+	cd ui && npm run lint && npm run build
