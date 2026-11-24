@@ -3,8 +3,10 @@
 import re
 import uuid
 from datetime import datetime, timedelta
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -138,7 +140,26 @@ def verify(request: Request, response: Response, db: Session = Depends(get_db)):
     if claims and claims.get("typ") == TOKEN_RUN:
         response.headers["X-MB-Run"] = claims["sub"]
         return {"ok": True}
+    # Traefik hands this response to the client, so a signed-out browser is sent to the sign-in page.
+    # Only Traefik sets X-Forwarded-Uri: nginx's auth_request (local stack) accepts nothing but 2xx, 401
+    # and 403, and redirects on 401 itself.
+    forwarded_uri = request.headers.get("x-forwarded-uri")
+    if forwarded_uri and "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse(_sign_in_url(request, forwarded_uri), status_code=302)
     raise HTTPException(401, "Sign in to continue.")
+
+
+_FORWARDED_HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$")
+
+
+def _sign_in_url(request: Request, next_path: str) -> str:
+    """Absolute, because Traefik resolves a relative Location against the auth server's own address."""
+    path = f"/login?{urlencode({'next': next_path})}"
+    proto = request.headers.get("x-forwarded-proto", "")
+    host = request.headers.get("x-forwarded-host", "")
+    if proto in ("http", "https") and _FORWARDED_HOST_RE.match(host):
+        return f"{proto}://{host}{path}"
+    return path
 
 
 @router.get("/users", response_model=list[UserOut])

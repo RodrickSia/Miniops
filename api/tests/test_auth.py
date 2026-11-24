@@ -57,3 +57,23 @@ def test_me_lists_project_memberships(client):
     make_project(client, headers, "Fraud Detection")
     me = client.get("/api/auth/me", headers=headers).json()
     assert me["projects"] == [{"slug": "fraud-detection", "name": "Fraud Detection", "role": "admin"}]
+
+
+def test_forward_auth_sends_signed_out_browsers_to_sign_in(client):
+    browser = {
+        "Accept": "text/html,application/xhtml+xml",
+        "X-Forwarded-Uri": "/mlflow/#/experiments?x=1&y=2",
+    }
+    resp = client.get("/api/auth/verify", headers=browser, follow_redirects=False)
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "/login?next=%2Fmlflow%2F%23%2Fexperiments%3Fx%3D1%26y%3D2"
+    # Traefik resolves relative locations against the auth address, so use the host the browser asked for
+    proxied = {**browser, "X-Forwarded-Proto": "http", "X-Forwarded-Host": "mb.example.com:8090"}
+    resp = client.get("/api/auth/verify", headers=proxied, follow_redirects=False)
+    assert resp.headers["location"].startswith("http://mb.example.com:8090/login?next=%2Fmlflow%2F")
+    for bad in ({"X-Forwarded-Host": "evil.com/x"}, {"X-Forwarded-Proto": "javascript"}):
+        resp = client.get("/api/auth/verify", headers={**proxied, **bad}, follow_redirects=False)
+        assert resp.headers["location"].startswith("/login?next=")
+    # API clients, and nginx's auth_request (no X-Forwarded-Uri), still get a plain 401
+    assert client.get("/api/auth/verify", headers={"X-Forwarded-Uri": "/mlflow/api/2.0/x"}).status_code == 401
+    assert client.get("/api/auth/verify", headers={"Accept": "text/html"}).status_code == 401
