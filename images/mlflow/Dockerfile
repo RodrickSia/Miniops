@@ -4,7 +4,10 @@
 FROM python:3.11-slim
 RUN pip install --no-cache-dir "mlflow==3.18.1" "psycopg2-binary>=2.9" "boto3>=1.35" \
  && useradd --uid 1000 --create-home mlflow
-ENV MLFLOW_DISABLE_AGENT_HINT=1
+# No background job runner: it starts eight worker processes (~240 MB each) for GenAI scorers,
+# which MiniBricks does not use.
+ENV MLFLOW_DISABLE_AGENT_HINT=1 \
+    MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false
 USER 1000
 EXPOSE 5000
 ENTRYPOINT ["mlflow", "server"]
