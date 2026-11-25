@@ -109,7 +109,12 @@ def test_environment_build_updates_environment(client, backend, s3):
     assert twin["status"] == "ready" and twin["build_run_id"] is None
 
 
-def test_ec2_machine_provisioning_and_cleanup(client, backend):
+def test_ec2_machine_provisioning_and_cleanup(client, backend, monkeypatch):
+    ecr = "123456789012.dkr.ecr.us-east-1.amazonaws.com"
+    monkeypatch.setattr(
+        "app.services.runctx.registry_auth",
+        lambda image: {"registry": ecr, "username": "AWS", "password": "ecr-token"},
+    )
     alice = signup(client, "alice")
     slug = make_project(client, alice)["slug"]
     no_role = client.post(
@@ -135,6 +140,9 @@ def test_ec2_machine_provisioning_and_cleanup(client, backend):
     assert tf.env["TF_STATE_KEY"] == f"machines/{created['machine']['id']}.tfstate"
     assert tf.secret_env["TF_VAR_registration_token"].startswith("mbr_")
     assert tf.secret_env["TF_VAR_external_id"]
+    # the machine logs in to the platform registry to pull the agent; the password stays secret
+    assert tf.env["TF_VAR_registry"] == ecr and tf.secret_env["TF_VAR_registry_password"] == "ecr-token"
+    assert "ecr-token" not in tf.env.values()
 
     # apply fails -> the platform runs destroy to clean up
     with session_scope() as db:

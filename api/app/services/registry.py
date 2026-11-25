@@ -1,8 +1,10 @@
 """Short-lived pull credentials for BYO machines.
 
 Platform and environment images live in the platform's private ECR. Agents have no AWS identity of their own,
-so each claimed run carries an ECR authorization token (valid 12 hours, pull-only through the API's role)
-when the image comes from ECR. Other registries are pulled anonymously.
+so each claimed run carries an ECR authorization token (valid 12 hours) when the image comes from ECR, and
+new EC2 machines get one in their user data to pull the agent. The token has the API role's ECR rights:
+pull from the platform repositories and push to the environment repository (builds that run on machines).
+Other registries are pulled anonymously.
 """
 
 import base64

@@ -23,6 +23,7 @@ from app.models.runs import (
     KIND_TERRAFORM,
 )
 from app.security import create_run_token, decrypt
+from app.services.registry import registry_auth
 from app.services.storage import get_storage
 
 log = logging.getLogger(__name__)
@@ -200,6 +201,12 @@ def build_payload(db: Session, run: Run) -> RunPayload:
         secret_env["TF_VAR_external_id"] = project.aws_external_id
         if spec.get("registration_token_enc"):
             secret_env["TF_VAR_registration_token"] = decrypt(bytes.fromhex(spec["registration_token_enc"]))
+        # The new machine pulls the agent image before any claimed run can bring it registry credentials.
+        auth = registry_auth(s.agent_image_ref)
+        if auth:
+            env["TF_VAR_registry"] = auth["registry"]
+            env["TF_VAR_registry_username"] = auth["username"]
+            secret_env["TF_VAR_registry_password"] = auth["password"]
     # user-supplied variables last, so they cannot override platform ones accidentally
     for key, value in (spec.get("env") or {}).items():
         env.setdefault(key, str(value))
