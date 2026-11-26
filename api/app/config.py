@@ -94,6 +94,8 @@ class Settings(BaseSettings):
     # --- BYO EC2 --------------------------------------------------------------------------
     platform_aws_account_id: str = ""
     machines_state_bucket: str = ""
+    # The platform's outbound addresses (NAT): the only sources allowed to reach endpoints on EC2 machines
+    platform_egress_cidrs: list[str] = Field(default_factory=list)
     agent_image: str = ""  # defaults to {image_registry}/agent:{image_tag}
 
     # --- defaults -------------------------------------------------------------------------

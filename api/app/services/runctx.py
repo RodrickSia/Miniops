@@ -196,6 +196,7 @@ def build_payload(db: Session, run: Run) -> RunPayload:
                 "TF_VAR_api_url": s.machine_base_url,
                 "TF_VAR_agent_image": s.agent_image_ref,
                 "TF_VAR_labels": ",".join(spec.get("labels") or ["runner"]),
+                "TF_VAR_serving_cidrs": json.dumps(s.platform_egress_cidrs),
             }
         )
         secret_env["TF_VAR_external_id"] = project.aws_external_id

@@ -143,6 +143,7 @@ def test_ec2_machine_provisioning_and_cleanup(client, backend, monkeypatch):
     # the machine logs in to the platform registry to pull the agent; the password stays secret
     assert tf.env["TF_VAR_registry"] == ecr and tf.secret_env["TF_VAR_registry_password"] == "ecr-token"
     assert "ecr-token" not in tf.env.values()
+    assert tf.env["TF_VAR_serving_cidrs"] == "[]"  # no platform NAT addresses configured
 
     # apply fails -> the platform runs destroy to clean up
     with session_scope() as db:
