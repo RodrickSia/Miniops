@@ -1,0 +1,7 @@
+# The image is built from the repository root; only the module and the entrypoint go in.
+*
+!infra/terraform/modules/compute-node/*.tf
+!infra/terraform/modules/compute-node/*.tftpl
+!infra/terraform/modules/compute-node/.terraform.lock.hcl
+!images/terraform-runner/run.sh
+!images/terraform-runner/terraformrc

@@ -5,7 +5,7 @@ TAG ?= dev
 REGISTRY ?= minibricks
 TEST_PG := mb-test-pg
 
-.PHONY: help images images-torch up demo e2e down clean logs ps ui-dev test test-api test-agent test-cli test-ui
+.PHONY: help images images-torch images-terraform up demo e2e down clean logs ps ui-dev test test-api test-agent test-cli test-ui
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -20,6 +20,9 @@ images: ## Build the platform images and the base environments (tag :dev)
 images-torch: ## Build the PyTorch (CPU) base environment as well
 	docker build -t $(REGISTRY)/py311-torch-cpu:$(TAG) --build-arg BASE_IMAGE=$(REGISTRY)/py311-sklearn:$(TAG) \
 		-f images/py311-torch-cpu/Dockerfile images
+
+images-terraform: ## Build the Terraform runner (EC2 machines; Kubernetes only)
+	docker build -t $(REGISTRY)/terraform-runner:$(TAG) -f images/terraform-runner/Dockerfile .
 
 up: ## Start the stack on http://localhost:8080
 	docker compose up -d --wait
