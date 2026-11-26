@@ -1,0 +1,21 @@
+#!/bin/bash
+# MiniBricks machine bootstrap: Docker, then the agent (registers with a one-time token).
+set -euo pipefail
+dnf install -y docker
+systemctl enable --now docker
+
+imds_token=$(curl -sf -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+address=$(curl -sf -H "X-aws-ec2-metadata-token: $imds_token" http://169.254.169.254/latest/meta-data/public-ipv4 \
+  || curl -sf -H "X-aws-ec2-metadata-token: $imds_token" http://169.254.169.254/latest/meta-data/local-ipv4)
+
+%{ if registry != "" ~}
+echo '${registry_password}' | docker login --username '${registry_username}' --password-stdin '${registry}'
+%{ endif ~}
+docker pull '${agent_image}'
+docker run -d --name minibricks-agent --restart=always --network host \
+  -v /var/run/docker.sock:/var/run/docker.sock -v minibricks-agent:/var/lib/minibricks \
+  -e MB_AGENT_ADDRESS="$address" \
+  '${agent_image}' --url '${api_url}' --token '${registration_token}'
+%{ if registry != "" ~}
+docker logout '${registry}'
+%{ endif ~}
