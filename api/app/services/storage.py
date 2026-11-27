@@ -28,13 +28,17 @@ class Storage:
         self.public_client = _client(s.s3_public_endpoint_url) if s.s3_public_endpoint_url else self.client
 
     # keys ------------------------------------------------------------------------------------
-    @staticmethod
-    def dvc_key(slug: str, md5: str) -> str:
+    def project_folder(self, slug: str) -> str:
+        """A project's top-level folder in the data bucket."""
+        s = self.settings
+        return f"{s.namespace_prefix}{slug}" if s.s3_namespace_folders else slug
+
+    def dvc_key(self, slug: str, md5: str) -> str:
         """DVC 3 remote layout: <remote>/files/md5/<first 2 chars>/<rest>."""
-        return f"{slug}/dvc/files/md5/{md5[:2]}/{md5[2:]}"
+        return f"{self.project_folder(slug)}/dvc/files/md5/{md5[:2]}/{md5[2:]}"
 
     def dvc_remote(self, slug: str) -> str:
-        return f"s3://{self.settings.s3_data_bucket}/{slug}/dvc"
+        return f"s3://{self.settings.s3_data_bucket}/{self.project_folder(slug)}/dvc"
 
     # operations ------------------------------------------------------------------------------
     def upload_fileobj(

@@ -84,3 +84,21 @@ def test_lineage_from_dataset_to_deployment(client, s3, mlflow, backend):
     assert payload.env["MB_DATASET_NAME"] == "customers" and payload.env["MB_DATASET_URL"].startswith(
         "https://"
     )
+
+
+def test_eks_keeps_datasets_under_the_project_namespace(client, s3, mlflow, monkeypatch):
+    """On EKS the runner role reaches only <data bucket>/<its namespace>/, so datasets live there."""
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "s3_namespace_folders", True)
+    alice = signup(client, "alice")
+    slug = make_project(client, alice)["slug"]
+    v1 = _upload(client, alice, slug, CSV_V1).json()
+    md5 = hashlib.md5(CSV_V1).hexdigest()
+    key = f"proj-{slug}/dvc/files/md5/{md5[:2]}/{md5[2:]}"
+    assert v1["s3_uri"] == f"s3://minibricks-data/{key}"
+    assert s3.get_object(Bucket="minibricks-data", Key=key)["Body"].read() == CSV_V1
+    detail = client.get(f"/api/projects/{slug}/datasets/customers/versions/1", headers=alice).json()
+    assert detail["dvc_remote"] == f"s3://minibricks-data/proj-{slug}/dvc"
+    preview = client.get(f"/api/projects/{slug}/datasets/customers/versions/1/preview", headers=alice)
+    assert preview.status_code == 200 and preview.json()["columns"] == ["age", "income", "churned"]

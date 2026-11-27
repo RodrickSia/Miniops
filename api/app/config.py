@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     s3_region: str = "us-east-1"
     s3_artifacts_bucket: str = "minibricks-artifacts"
     s3_data_bucket: str = "minibricks-data"
+    # EKS: keep each project's datasets under its namespace's name (proj-<slug>/), the folder the runner
+    # role's S3 policy allows through the kubernetes-namespace session tag. Off locally (<slug>/).
+    s3_namespace_folders: bool = False
     # Local dev only: pass static S3 credentials into runs (on EKS, runs get Pod Identity instead)
     runner_s3_access_key_id: str = ""
     runner_s3_secret_access_key: str = ""
