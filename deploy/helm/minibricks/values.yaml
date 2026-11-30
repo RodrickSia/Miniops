@@ -1,0 +1,75 @@
+# Defaults for the MiniBricks chart. Per-environment overrides live in deploy/values/<env>/values.yaml;
+# Terraform supplies cluster facts (registry, public URL) through the ArgoCD application.
+
+# dev or prod: shown in the UI and used for defaults such as secure cookies.
+environment: dev
+
+# Every MiniBricks image comes from one registry under one tag. CI bumps the tag in deploy/values/<env>.
+image:
+  registry: minibricks  # e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com/minibricks
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# The URL browsers, the mb CLI and self-hosted machines use to reach the platform.
+publicUrl: http://localhost:8080
+# Host for the Traefik routes. Empty matches any host (useful behind a load balancer DNS name).
+host: ""
+
+# Created by Terraform in the release namespace, so nothing secret or account-specific lives in git.
+platform:
+  # Non-secret MB_* settings: buckets, region, EKS cluster name, Pod Identity role ARNs,
+  # plus MLFLOW_ARTIFACTS_DESTINATION for the tracking server.
+  configMap: minibricks-platform
+  # MB_DATABASE_URL, MB_JWT_SECRET, MB_FERNET_KEY and MLFLOW_BACKEND_STORE_URI.
+  secret: minibricks-secrets
+
+# Kubernetes service accounts. Terraform creates EKS Pod Identity associations for these names.
+serviceAccounts:
+  api: minibricks-api
+  mlflow: mlflow
+  kaniko: kaniko
+  terraformRunner: terraform-runner
+
+api:
+  replicas: 2
+  # Any other MB_* setting (see api/app/config.py), e.g. MB_ALLOW_SIGNUP: "false".
+  env: {}
+  cookieSecure: false  # true once the platform is served over HTTPS
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+  podDisruptionBudget:
+    minAvailable: 1
+
+ui:
+  replicas: 2
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+mlflow:
+  replicas: 1
+  workers: 2
+  # Host headers MLflow accepts (DNS rebinding protection). Empty: the public host and in-cluster names.
+  allowedHosts: []
+  # About 300 MB per worker at rest (the image turns off MLflow's background job runner).
+  resources:
+    requests: {cpu: 100m, memory: 640Mi}
+    limits: {memory: 1536Mi}
+
+ingress:
+  enabled: true
+  entryPoints: [web]
+
+# Pulls the base environment images onto every node ahead of time, so serverless runs start quickly.
+prePuller:
+  enabled: true
+  images: [py311-sklearn, py311-torch-cpu]
+
+nodeSelector: {}
+tolerations: []

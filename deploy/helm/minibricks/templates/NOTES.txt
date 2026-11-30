@@ -1,0 +1,8 @@
+MiniBricks {{ .Values.image.tag }} is installed in namespace {{ .Release.Namespace }}.
+
+  Web UI      {{ .Values.publicUrl }}
+  MLflow      {{ .Values.publicUrl }}/mlflow/  (signed-in users only)
+  API health  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+
+The API reads its database URL and keys from Secret "{{ .Values.platform.secret }}" and account
+settings from ConfigMap "{{ .Values.platform.configMap }}". Terraform creates both on EKS.
