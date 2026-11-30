@@ -1,0 +1,96 @@
+{{- $api := include "minibricks.apiService" . -}}
+{{- $ns := .Release.Namespace -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $api }}
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  {{- if not .Values.api.autoscaling.enabled }}
+  replicas: {{ .Values.api.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "minibricks.selector" (dict "ctx" . "component" "api") | nindent 6 }}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels:
+        {{- include "minibricks.selector" (dict "ctx" . "component" "api") | nindent 8 }}
+      annotations:
+        checksum/values: {{ toJson .Values.api | sha256sum | trunc 16 }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccounts.api }}
+      # no injected <SERVICE>_PORT variables (MLflow and friends read look-alikes as settings)
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      {{- include "minibricks.podDefaults" . | nindent 6 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "minibricks.selector" (dict "ctx" . "component" "api") | nindent 14 }}
+      containers:
+        - name: api
+          image: {{ include "minibricks.image" (dict "ctx" . "name" "api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - {name: http, containerPort: 8000}
+          envFrom:
+            - configMapRef:
+                name: {{ .Values.platform.configMap }}
+                optional: true
+            - secretRef:
+                name: {{ .Values.platform.secret }}
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - {name: HOME, value: /tmp}  # the root filesystem is read-only
+            - {name: MB_ENV, value: {{ .Values.environment | quote }}}
+            - {name: MB_PUBLIC_URL, value: {{ .Values.publicUrl | quote }}}
+            - {name: MB_INTERNAL_URL, value: "http://{{ $api }}.{{ $ns }}.svc.cluster.local:8000"}
+            - {name: MB_MLFLOW_TRACKING_URI, value: "http://{{ include "minibricks.mlflowService" . }}.{{ $ns }}.svc.cluster.local:5000/mlflow"}
+            - {name: MB_EXECUTION_BACKEND, value: kubernetes}
+            - {name: MB_LEADER_ELECTION, value: lease}
+            - {name: MB_LEASE_NAME, value: "{{ include "minibricks.fullname" . }}-scheduler"}
+            - {name: MB_PLATFORM_NAMESPACE, value: {{ $ns | quote }}}
+            - {name: MB_IMAGE_REGISTRY, value: {{ .Values.image.registry | quote }}}
+            - {name: MB_IMAGE_TAG, value: {{ .Values.image.tag | quote }}}
+            - {name: MB_IMAGE_PULL_POLICY, value: {{ .Values.image.pullPolicy | quote }}}
+            - {name: MB_COOKIE_SECURE, value: {{ .Values.api.cookieSecure | quote }}}
+            - {name: MB_KANIKO_SERVICE_ACCOUNT, value: {{ .Values.serviceAccounts.kaniko | quote }}}
+            - {name: MB_TERRAFORM_SERVICE_ACCOUNT, value: {{ .Values.serviceAccounts.terraformRunner | quote }}}
+            {{- range $key, $value := .Values.api.env }}
+            - {name: {{ $key }}, value: {{ $value | quote }}}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 3
+            failureThreshold: 40
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}

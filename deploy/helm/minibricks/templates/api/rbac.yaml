@@ -1,0 +1,90 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.serviceAccounts.api }}
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+---
+# The scheduler creates and manages one namespace per project (proj-<slug>) with its quota, limit range,
+# network policies, runner service account and workloads. RBAC cannot match namespaces by name prefix,
+# so this is cluster-wide; the API only touches namespaces labelled io.minibricks.managed=true and its own.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "minibricks.fullname" . }}-api
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch, create, delete]
+  - apiGroups: [""]
+    resources: [resourcequotas, limitranges, serviceaccounts, persistentvolumeclaims, secrets, services, configmaps]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # the reconciler reads run and endpoint progress through the status subresources
+  - apiGroups: [batch]
+    resources: [jobs/status]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments/status]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies, ingresses]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "minibricks.fullname" . }}-api
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "minibricks.fullname" . }}-api
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.serviceAccounts.api }}
+    namespace: {{ .Release.Namespace }}
+---
+# Scheduler leader election (one active scheduler across API replicas).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "minibricks.fullname" . }}-leader
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "minibricks.fullname" . }}-leader
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "minibricks.fullname" . }}-leader
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.serviceAccounts.api }}
+    namespace: {{ .Release.Namespace }}
