@@ -1,0 +1,46 @@
+{{- if .Values.ingress.enabled }}
+{{- $host := "" }}
+{{- if .Values.host }}{{ $host = printf "Host(`%s`) && " .Values.host }}{{ end }}
+# MLflow has no authentication of its own: Traefik asks the API first (sessions, API tokens, run tokens).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ include "minibricks.fullname" . }}-mlflow-auth
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+spec:
+  forwardAuth:
+    address: http://{{ include "minibricks.apiService" . }}.{{ .Release.Namespace }}.svc.cluster.local:8000/api/auth/verify
+    authResponseHeaders: [X-MB-User, X-MB-Run]
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ include "minibricks.fullname" . }}
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    {{- toYaml .Values.ingress.entryPoints | nindent 4 }}
+  routes:
+    # API, agent protocol, endpoint traffic, notebook websockets and log streams
+    - kind: Rule
+      match: {{ printf "%s(PathPrefix(`/api/`) || PathPrefix(`/agent/`) || PathPrefix(`/serving/`))" $host | quote }}
+      services:
+        - name: {{ include "minibricks.apiService" . }}
+          port: 8000
+    - kind: Rule
+      match: {{ printf "%sPathPrefix(`/mlflow`)" $host | quote }}
+      middlewares:
+        - name: {{ include "minibricks.fullname" . }}-mlflow-auth
+      services:
+        - name: {{ include "minibricks.mlflowService" . }}
+          port: 5000
+    # Everything else is the single-page app.
+    - kind: Rule
+      match: {{ printf "%sPathPrefix(`/`)" $host | quote }}
+      priority: 1
+      services:
+        - name: {{ include "minibricks.uiService" . }}
+          port: 8080
+{{- end }}
