@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "minibricks.uiService" . }}
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ui
+spec:
+  replicas: {{ .Values.ui.replicas }}
+  selector:
+    matchLabels:
+      {{- include "minibricks.selector" (dict "ctx" . "component" "ui") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "minibricks.selector" (dict "ctx" . "component" "ui") | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile: {type: RuntimeDefault}
+      {{- include "minibricks.podDefaults" . | nindent 6 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "minibricks.selector" (dict "ctx" . "component" "ui") | nindent 14 }}
+      containers:
+        - name: ui
+          image: {{ include "minibricks.image" (dict "ctx" . "name" "ui") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            # Traefik routes /api and /mlflow itself; these keep the image's own gateway working too.
+            - {name: MB_API_UPSTREAM, value: "{{ include "minibricks.apiService" . }}:8000"}
+            - {name: MB_MLFLOW_UPSTREAM, value: "{{ include "minibricks.mlflowService" . }}:5000"}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.ui.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "minibricks.uiService" . }}
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ui
+spec:
+  selector:
+    {{- include "minibricks.selector" (dict "ctx" . "component" "ui") | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
