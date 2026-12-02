@@ -1,0 +1,46 @@
+{{- if and .Values.prePuller.enabled .Values.prePuller.images }}
+# Each init container pulls one base environment image and exits; the pause container keeps the pod
+# (and so the images) on the node. New nodes pull them as soon as they join.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "minibricks.fullname" . }}-image-prepuller
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+    app.kubernetes.io/component: image-prepuller
+spec:
+  selector:
+    matchLabels:
+      {{- include "minibricks.selector" (dict "ctx" . "component" "image-prepuller") | nindent 6 }}
+  updateStrategy:
+    rollingUpdate: {maxUnavailable: 50%}
+  template:
+    metadata:
+      labels:
+        {{- include "minibricks.selector" (dict "ctx" . "component" "image-prepuller") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 1
+      {{- include "minibricks.podDefaults" . | nindent 6 }}
+      initContainers:
+        {{- range .Values.prePuller.images }}
+        - name: {{ . }}
+          image: {{ include "minibricks.image" (dict "ctx" $ "name" .) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: ["true"]
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 32Mi}
+        {{- end }}
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests: {cpu: 1m, memory: 4Mi}
+            limits: {memory: 16Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 65535
+{{- end }}

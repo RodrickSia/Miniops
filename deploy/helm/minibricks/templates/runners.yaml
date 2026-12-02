@@ -1,0 +1,18 @@
+# Platform work the scheduler runs in this namespace. EKS Pod Identity gives each its own IAM role
+# (Terraform): Kaniko pushes custom environment images to ECR, and the Terraform runner creates and
+# destroys EC2 machines in project AWS accounts by assuming their role with the project's external ID.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.serviceAccounts.kaniko }}
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.serviceAccounts.terraformRunner }}
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+automountServiceAccountToken: false
