@@ -1,0 +1,17 @@
+# MiniBricks chart values for prod. Promote a release by copying the tag that passed in dev, through a
+# pull request, so prod only ever runs images that dev has already run.
+environment: prod
+image:
+  tag: latest
+api:
+  # MB_ALLOW_SIGNUP: "false" in api.env closes sign-up once the first (admin) user exists.
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 6
+ui:
+  replicas: 2
+mlflow:
+  replicas: 2
+  resources:
+    requests: {cpu: 200m, memory: 768Mi}
+    limits: {memory: 2Gi}

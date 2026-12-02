@@ -1,0 +1,13 @@
+# MiniBricks chart values for dev. ArgoCD layers Terraform's facts (registry, public URL) on top.
+# The release workflow sets image.tag to the commit it built on main.
+environment: dev
+image:
+  tag: latest
+api:
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 3
+ui:
+  replicas: 2
+mlflow:
+  replicas: 1
