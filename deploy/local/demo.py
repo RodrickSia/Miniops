@@ -180,19 +180,20 @@ def main() -> int:
     parser.add_argument("--password", default="minibricks-demo")
     parser.add_argument("--project", default="churn")
     parser.add_argument("--machine", default="laptop")
+    parser.add_argument(
+        "--no-machine", action="store_true", help="skip registering this computer (serverless compute on Kubernetes)"
+    )
     args = parser.parse_args()
 
     api = Api(args.url)
     wait_for_api(api)
     sign_in(api, args.username, args.password)
     ensure_project(api, args.project)
-    machine = ensure_machine(api, args.project, args.machine)
+    machine = None if args.no_machine else ensure_machine(api, args.project, args.machine)
     ensure_dataset(api, args.project)
-    print(
-        f"\nReady: {args.url}/p/{args.project}\n"
-        f"  sign in as {args.username} / {args.password}\n"
-        f"  machine {machine['name']} is {machine['status']} (labels: {', '.join(machine['labels'])})"
-    )
+    print(f"\nReady: {args.url}/p/{args.project}\n  sign in as {args.username} / {args.password}")
+    if machine:
+        print(f"  machine {machine['name']} is {machine['status']} (labels: {', '.join(machine['labels'])})")
     return 0
 
 

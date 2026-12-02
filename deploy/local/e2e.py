@@ -92,7 +92,7 @@ def wait_until(predicate, timeout: float, interval: float = 2.0):
     return None
 
 
-def run_job(api: Api, check: Check, slug: str, machine_id: str, name: str, params: dict) -> dict:
+def run_job(api: Api, check: Check, slug: str, compute: dict, name: str, params: dict) -> dict:
     run = api.ok(
         "POST",
         f"/api/projects/{slug}/jobs",
@@ -101,7 +101,7 @@ def run_job(api: Api, check: Check, slug: str, machine_id: str, name: str, param
             "source": {"type": "inline", "code": TRAIN},
             "entrypoint": "python main.py",
             "environment": "py311-sklearn",
-            "compute": {"type": "machine", "machine_id": machine_id},
+            "compute": compute,
             "params": params,
             "dataset": {"name": "churn"},
             "experiment": "churn",
@@ -160,18 +160,23 @@ def main() -> int:
     parser.add_argument("--password", default="minibricks-demo")
     parser.add_argument("--project", default="churn")
     parser.add_argument("--machine", default="laptop")
+    parser.add_argument("--serverless", metavar="SIZE", help="run on Kubernetes (small, medium or large), not a machine")
     args = parser.parse_args()
     slug, check, api = args.project, Check(), Api(args.url)
     api.token = api.ok("POST", "/api/auth/login", {"username": args.username, "password": args.password})["token"]
-    machines = api.ok("GET", f"/api/projects/{slug}/machines")
-    machine = next((m for m in machines if m["name"] == args.machine and m["status"] in ("online", "busy")), None)
-    if machine is None:
-        check.fail(f"machine {args.machine} is not online; run make demo first")
+    if args.serverless:
+        compute, where = {"type": "serverless", "size": args.serverless}, f"serverless ({args.serverless})"
+    else:
+        machines = api.ok("GET", f"/api/projects/{slug}/machines")
+        machine = next((m for m in machines if m["name"] == args.machine and m["status"] in ("online", "busy")), None)
+        if machine is None:
+            check.fail(f"machine {args.machine} is not online; run make demo first")
+        compute, where = {"type": "machine", "machine_id": machine["id"]}, f"machine {args.machine}"
     suffix = uuid.uuid4().hex[:4]
     endpoint = f"churn-{suffix}"
 
-    check.step("Train v1 on the machine (dataset churn, MLflow tracking)")
-    run1 = run_job(api, check, slug, machine["id"], f"train-{suffix}-a", {"n_estimators": 60, "max_depth": 4})
+    check.step(f"Train v1 on {where} (dataset churn, MLflow tracking)")
+    run1 = run_job(api, check, slug, compute, f"train-{suffix}-a", {"n_estimators": 60, "max_depth": 4})
     mlflow_run = api.ok("GET", f"/api/projects/{slug}/mlflow-runs/{run1['mlflow_run_id']}")
     metrics = mlflow_run.get("metrics", {})
     if "accuracy" not in metrics:
@@ -204,11 +209,11 @@ def main() -> int:
         check.fail("the blocked promotion was not recorded")
     check.ok(f"churn v{v1['version']}: staging; production blocked at a higher threshold (recorded), allowed below it")
 
-    check.step("Deploy production to the machine and call it")
+    check.step(f"Deploy production to {where} and call it")
     created = api.ok(
         "POST",
         f"/api/projects/{slug}/deployments",
-        {"name": endpoint, "model": "churn", "alias": "production", "compute": {"type": "machine", "machine_id": machine["id"]}, "replicas": 1},
+        {"name": endpoint, "model": "churn", "alias": "production", "compute": compute, "replicas": 1},
     )
     key = created["api_key"]
     wait_ready(api, check, slug, endpoint, str(v1["version"]))
@@ -221,7 +226,7 @@ def main() -> int:
     check.ok(f"{endpoint} ready; predictions {body.get('predictions', body)}; no key -> 401")
 
     check.step("Train v2 and roll it out")
-    run2 = run_job(api, check, slug, machine["id"], f"train-{suffix}-b", {"n_estimators": 150, "max_depth": 8})
+    run2 = run_job(api, check, slug, compute, f"train-{suffix}-b", {"n_estimators": 150, "max_depth": 8})
     v2 = api.ok("POST", f"/api/projects/{slug}/models", {"name": "churn", "run_id": run2["mlflow_run_id"], "artifact_path": "model"})
     api.ok("POST", f"/api/projects/{slug}/deployments/{endpoint}/update", {"version": str(v2["version"])})
     wait_ready(api, check, slug, endpoint, str(v2["version"]))
