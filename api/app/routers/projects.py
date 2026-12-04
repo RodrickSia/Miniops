@@ -206,10 +206,14 @@ Resources:
                   - ec2:CreateSecurityGroup
                   - ec2:DeleteSecurityGroup
                   - ec2:AuthorizeSecurityGroupEgress
+                  - ec2:AuthorizeSecurityGroupIngress
                   - ec2:RevokeSecurityGroupEgress
                   - ec2:RevokeSecurityGroupIngress
                   - ec2:ModifyInstanceMetadataOptions
                 Resource: "*"
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: "arn:aws:ssm:*::parameter/aws/service/ami-amazon-linux-latest/*"
 Outputs:
   RoleArn:
     Value: !GetAtt MiniBricksAccessRole.Arn
