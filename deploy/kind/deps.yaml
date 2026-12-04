@@ -1,0 +1,101 @@
+# What Terraform and AWS provide on EKS, as in-cluster stand-ins for kind: Postgres for RDS, SeaweedFS
+# for S3, and the platform Secret and ConfigMap. They live in the platform namespace because project
+# network policies only allow traffic to that namespace (and the internet).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: minibricks-secrets
+  namespace: minibricks
+stringData:
+  MB_DATABASE_URL: postgresql+psycopg://minibricks:minibricks@postgres:5432/minibricks
+  MB_JWT_SECRET: kind-development-secret-change-me-0123456789
+  MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://minibricks:minibricks@postgres:5432/mlflow
+  AWS_ACCESS_KEY_ID: minibricks
+  AWS_SECRET_ACCESS_KEY: minibricks-local-secret
+  MB_RUNNER_S3_ACCESS_KEY_ID: minibricks
+  MB_RUNNER_S3_SECRET_ACCESS_KEY: minibricks-local-secret
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: minibricks-platform
+  namespace: minibricks
+data:
+  AWS_REGION: us-east-1
+  MB_S3_REGION: us-east-1
+  MB_S3_ENDPOINT_URL: http://s3.minibricks.svc.cluster.local:8333
+  MB_S3_PUBLIC_ENDPOINT_URL: http://s3.minibricks.svc.cluster.local:8333
+  MB_S3_CREATE_BUCKETS: "true"
+  MB_S3_ARTIFACTS_BUCKET: minibricks-artifacts
+  MB_S3_DATA_BUCKET: minibricks-data
+  MLFLOW_ARTIFACTS_DESTINATION: s3://minibricks-artifacts/mlflow
+  MLFLOW_S3_ENDPOINT_URL: http://s3.minibricks.svc.cluster.local:8333
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: minibricks
+spec:
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - {name: POSTGRES_USER, value: minibricks}
+            - {name: POSTGRES_PASSWORD, value: minibricks}
+            - {name: POSTGRES_DB, value: minibricks}
+          ports: [{containerPort: 5432}]
+          readinessProbe:
+            exec: {command: [pg_isready, -U, minibricks]}
+            periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: minibricks
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3
+  namespace: minibricks
+spec:
+  selector: {matchLabels: {app: s3}}
+  template:
+    metadata: {labels: {app: s3}}
+    spec:
+      # Kubernetes would inject S3_PORT=tcp://... for the "s3" Service, which SeaweedFS reads as its port.
+      enableServiceLinks: false
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:4.55  # single-node mode, as in docker-compose.yml
+          env:
+            - {name: AWS_ACCESS_KEY_ID, value: minibricks}
+            - {name: AWS_SECRET_ACCESS_KEY, value: minibricks-local-secret}
+          ports: [{containerPort: 8333}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8333}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: minibricks
+spec:
+  selector: {app: s3}
+  ports: [{port: 8333}]

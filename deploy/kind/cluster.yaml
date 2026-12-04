@@ -1,0 +1,9 @@
+# Local Kubernetes for testing the Helm chart: kind create cluster --config deploy/kind/cluster.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: minibricks
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # Traefik's web entrypoint (NodePort 30080) on http://localhost:8090
+      - {containerPort: 30080, hostPort: 8090, protocol: TCP}

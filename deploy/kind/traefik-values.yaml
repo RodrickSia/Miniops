@@ -1,0 +1,19 @@
+# Traefik on kind: the web entrypoint on NodePort 30080 (http://localhost:8090 via cluster.yaml), with the
+# same timeouts as on EKS (long uploads, notebook websockets, log streams).
+service:
+  spec:
+    type: NodePort
+ports:
+  web:
+    nodePort: 30080
+    transport:
+      respondingTimeouts:
+        readTimeout: 0
+        writeTimeout: 0
+        idleTimeout: 600s
+  websecure:
+    expose:
+      default: false
+ingressRoute:
+  dashboard:
+    enabled: false

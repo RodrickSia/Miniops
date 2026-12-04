@@ -1,0 +1,14 @@
+# Chart values for kind (deploy/kind/up.sh): locally built images, no metrics-server, one base image.
+image:
+  registry: minibricks
+  tag: dev
+  pullPolicy: IfNotPresent
+publicUrl: http://localhost:8090
+api:
+  replicas: 2
+  autoscaling:
+    enabled: false
+ui:
+  replicas: 1
+prePuller:
+  images: [py311-sklearn]
