@@ -1,0 +1,16 @@
+# One environment's applications. Terraform renders these values into the root Application
+# (modules/platform), so cluster facts never need to be committed.
+environment: dev
+repoURL: git@github.com:RodrickSia/Miniops.git
+targetRevision: main
+
+# Handed to the MiniBricks chart on top of deploy/values/<environment>/values.yaml.
+imageRegistry: minibricks
+publicUrl: http://localhost:8080
+
+traefik:
+  chartVersion: 43.3.0
+  replicas: 2
+  # NLB target group created by Terraform. Traefik's pods are registered in it directly (ip targets),
+  # so the load balancer and its DNS name exist before the cluster does.
+  targetGroupArn: ""

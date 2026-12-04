@@ -1,0 +1,38 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: minibricks
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: minibricks
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: deploy/helm/minibricks
+    helm:
+      # Image tags and sizing are in git (CI bumps the dev tag); cluster facts come from Terraform.
+      valueFiles:
+        - ../../values/{{ .Values.environment }}/values.yaml
+      valuesObject:
+        environment: {{ .Values.environment }}
+        publicUrl: {{ .Values.publicUrl }}
+        image:
+          registry: {{ .Values.imageRegistry }}
+  destination:
+    server: https://kubernetes.default.svc
+    # Terraform creates the namespace together with its Secret and ConfigMap.
+    namespace: minibricks
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    retry:
+      limit: 10
+      backoff: {duration: 15s, factor: 2, maxDuration: 5m}
+  ignoreDifferences:
+    # the HPA owns the replica count
+    - group: apps
+      kind: Deployment
+      name: minibricks-api
+      jsonPointers: [/spec/replicas]

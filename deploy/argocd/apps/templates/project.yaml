@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: minibricks
+  namespace: argocd
+spec:
+  description: MiniBricks platform ({{ .Values.environment }})
+  sourceRepos:
+    - {{ .Values.repoURL }}
+    - https://traefik.github.io/charts
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: minibricks}
+    - {server: https://kubernetes.default.svc, namespace: traefik}
+    - {server: https://kubernetes.default.svc, namespace: argocd}
+  # The charts install CRDs (Traefik) and cluster-wide RBAC (the scheduler manages project namespaces).
+  clusterResourceWhitelist:
+    - {group: "*", kind: "*"}

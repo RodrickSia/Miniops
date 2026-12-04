@@ -1,0 +1,30 @@
+# Root of the app-of-apps for the dev environment. Terraform (modules/platform) creates the same
+# Application with the cluster's values filled in; this file is for bootstrapping a cluster by hand:
+#   kubectl apply -n argocd -f deploy/argocd/root-app.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: minibricks-root
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:RodrickSia/Miniops.git
+    targetRevision: main
+    path: deploy/argocd/apps
+    helm:
+      valuesObject:
+        environment: dev
+        imageRegistry: 123456789012.dkr.ecr.us-east-1.amazonaws.com/minibricks
+        publicUrl: http://minibricks-dev-0123456789.elb.us-east-1.amazonaws.com
+        traefik:
+          targetGroupArn: ""
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    retry:
+      limit: 10
+      backoff: {duration: 15s, factor: 2, maxDuration: 5m}

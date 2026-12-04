@@ -1,0 +1,68 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: minibricks
+  source:
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    targetRevision: {{ .Values.traefik.chartVersion }}
+    helm:
+      valuesObject:
+        deployment:
+          replicas: {{ .Values.traefik.replicas }}
+        podDisruptionBudget:
+          enabled: true
+          minAvailable: 1
+        topologySpreadConstraints:
+          - maxSkew: 1
+            topologyKey: topology.kubernetes.io/zone
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels: {app.kubernetes.io/name: traefik}
+        service:
+          spec:
+            # The NLB comes from Terraform; a TargetGroupBinding registers the pods in it.
+            type: ClusterIP
+        ports:
+          web:
+            transport:
+              respondingTimeouts:
+                # Dataset uploads can take minutes, and notebook websockets and log streams stay open.
+                readTimeout: 0
+                writeTimeout: 0
+                idleTimeout: 600s
+          websecure:
+            expose: {default: false}
+        ingressRoute:
+          dashboard: {enabled: false}
+        logs:
+          access: {enabled: true}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+{{- if .Values.traefik.targetGroupArn }}
+---
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: traefik-web
+  namespace: traefik
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  serviceRef:
+    name: traefik
+    port: 80
+  targetGroupARN: {{ .Values.traefik.targetGroupArn }}
+  targetType: ip
+{{- end }}
