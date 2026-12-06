@@ -5,7 +5,7 @@ TAG ?= dev
 REGISTRY ?= minibricks
 TEST_PG := mb-test-pg
 
-.PHONY: help images images-torch images-terraform kind-up kind-e2e kind-down up demo e2e down clean logs ps ui-dev test test-api test-agent test-cli test-ui
+.PHONY: help images images-torch images-terraform push kind-up kind-e2e kind-down up demo e2e down clean logs ps ui-dev test test-api test-agent test-cli test-ui
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -23,6 +23,23 @@ images-torch: ## Build the PyTorch (CPU) base environment as well
 
 images-terraform: ## Build the Terraform runner (EC2 machines; Kubernetes only)
 	docker build -t $(REGISTRY)/terraform-runner:$(TAG) -f images/terraform-runner/Dockerfile .
+
+# --- AWS -----------------------------------------------------------------------------------------
+AWS_REGION ?= us-east-1
+
+push: ## Build every image for linux/amd64 (EKS workers) and push it: make push REGISTRY=<ecr prefix> TAG=<tag>
+	@case "$(REGISTRY)" in *.amazonaws.com/*) ;; *) echo "REGISTRY must be the ECR prefix (bootstrap output image_registry)"; exit 2;; esac
+	aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $(firstword $(subst /, ,$(REGISTRY)))
+	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/api:$(TAG) api
+	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/ui:$(TAG) ui
+	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/agent:$(TAG) agent
+	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/mlflow:$(TAG) images/mlflow
+	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/serving:$(TAG) -f images/serving/Dockerfile images
+	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/py311-sklearn:$(TAG) -f images/py311-sklearn/Dockerfile images
+	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/py311-torch-cpu:$(TAG) \
+		--build-arg BASE_IMAGE=$(REGISTRY)/py311-sklearn:$(TAG) -f images/py311-torch-cpu/Dockerfile images
+	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/terraform-runner:$(TAG) \
+		-f images/terraform-runner/Dockerfile .
 
 # --- Kubernetes (kind) ----------------------------------------------------------------------------
 kind-up: ## Install the Helm chart on a local kind cluster (http://localhost:8090)
