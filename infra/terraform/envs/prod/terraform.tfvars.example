@@ -1,0 +1,11 @@
+# cp terraform.tfvars.example terraform.tfvars, then fill in from: terraform -chdir=../../bootstrap output
+image_registry       = "123456789012.dkr.ecr.us-east-1.amazonaws.com/minibricks"
+repo_url             = "git@github.com:RodrickSia/Miniops.git"
+deploy_key_parameter = "/minibricks/argocd/repo-ssh-key"
+
+# CI roles (bootstrap output github_role_arns)
+cluster_admin_arns  = ["arn:aws:iam::123456789012:role/minibricks-github-apply"]
+cluster_viewer_arns = ["arn:aws:iam::123456789012:role/minibricks-github-plan"]
+
+# Lock the Kubernetes API down to your address once you know it
+# api_access_cidrs = ["203.0.113.7/32"]

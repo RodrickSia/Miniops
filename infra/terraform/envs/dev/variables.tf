@@ -1,0 +1,87 @@
+variable "region" {
+  description = "AWS region."
+  type        = string
+  default     = "us-east-1"
+}
+
+variable "name" {
+  description = "Environment name prefix (cluster, database, buckets, load balancer)."
+  type        = string
+  default     = "minibricks-dev"
+}
+
+variable "environment" {
+  description = "Selects deploy/values/<environment>/values.yaml."
+  type        = string
+  default     = "dev"
+}
+
+variable "image_registry" {
+  description = "Registry prefix of the platform images (bootstrap output image_registry)."
+  type        = string
+}
+
+variable "repo_url" {
+  description = "Repository Argo CD deploys from (bootstrap output repository_url)."
+  type        = string
+}
+
+variable "target_revision" {
+  description = "Branch Argo CD follows."
+  type        = string
+  default     = "main"
+}
+
+variable "deploy_key_parameter" {
+  description = "SSM parameter with Argo CD's deploy key (bootstrap output deploy_key_parameter)."
+  type        = string
+  default     = "/minibricks/argocd/repo-ssh-key"
+}
+
+variable "kubernetes_version" {
+  description = "EKS Kubernetes version."
+  type        = string
+  default     = "1.37"
+}
+
+variable "node_instance_types" {
+  description = "Worker instance types."
+  type        = list(string)
+  default     = ["t3.large"]
+}
+
+variable "node_count" {
+  description = "Workers (one per AZ at three)."
+  type        = number
+  default     = 3
+}
+
+variable "cluster_admin_arns" {
+  description = "Extra IAM principals with cluster admin, e.g. the CI apply role (bootstrap output github_role_arns.apply)."
+  type        = list(string)
+  default     = []
+}
+
+variable "cluster_viewer_arns" {
+  description = "IAM principals with read access, e.g. the CI plan role (bootstrap output github_role_arns.plan)."
+  type        = list(string)
+  default     = []
+}
+
+variable "api_access_cidrs" {
+  description = "Addresses allowed to reach the Kubernetes API."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+
+variable "ingress_cidrs" {
+  description = "Addresses allowed to reach the platform."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+
+variable "public_url" {
+  description = "Custom URL pointing at the load balancer; empty uses its DNS name."
+  type        = string
+  default     = ""
+}
