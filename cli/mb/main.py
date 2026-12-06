@@ -389,6 +389,7 @@ def model_register(
     run: str = typer.Option(..., "--run", help="Job run ID or MLflow run ID that logged the model."),
     artifact_path: str = typer.Option("model"),
     project: str | None = ProjectOpt,
+    as_json: bool = typer.Option(False, "--json"),
 ):
     """Register a logged model as a new version."""
     project = need_project(project)
@@ -402,7 +403,8 @@ def model_register(
         f"/api/projects/{project}/models",
         json={"name": name, "run_id": mlflow_run_id, "artifact_path": artifact_path},
     )
-    out.print(f"Registered {result['name']} version {result['version']}")
+    if not emit(result, as_json):
+        out.print(f"Registered {result['name']} version {result['version']}")
 
 
 @model_app.command("promote")

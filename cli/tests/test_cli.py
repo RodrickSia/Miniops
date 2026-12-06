@@ -92,3 +92,18 @@ def test_blocked_promotion_explains_the_gate():
     result = runner.invoke(app, ["model", "promote", "churn", "3", "-p", "churn"])
     assert result.exit_code == 1
     assert "accuracy 0.71 < 0.8" in result.output
+
+
+def test_register_resolves_the_job_and_prints_json_for_scripts():
+    job = "0b6f3c1e-8a2d-4a5e-9c1f-2f7c1b0a9d11"
+
+    def handler(request):
+        if request.url.path == f"/api/projects/churn/runs/{job}":
+            return httpx.Response(200, json={"mlflow_run_id": "abc123"})
+        assert json.loads(request.content) == {"name": "churn", "run_id": "abc123", "artifact_path": "model"}
+        return httpx.Response(201, json={"name": "churn", "version": "4"})
+
+    use(handler)
+    result = runner.invoke(app, ["model", "register", "churn", "--run", job, "-p", "churn", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["version"] == "4"
