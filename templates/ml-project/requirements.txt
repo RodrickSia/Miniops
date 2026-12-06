@@ -1,0 +1,2 @@
+# Installed on top of the job's environment (py311-sklearn already has pandas, scikit-learn, XGBoost,
+# LightGBM and MLflow). Pin what the training code needs beyond that.

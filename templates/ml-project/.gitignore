@@ -1,0 +1,5 @@
+# Datasets are versioned on MiniBricks (mb dataset upload), not in git.
+data/*
+!data/.gitkeep
+__pycache__/
+.venv/

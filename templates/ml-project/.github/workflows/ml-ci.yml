@@ -1,0 +1,109 @@
+# Train on MiniBricks for every pull request and comment the metrics on it. On main: register the model,
+# promote it to staging, then to production if it clears the project's metric gate, and roll the endpoint.
+#
+# Repository settings (see README.md):
+#   secret   MINIBRICKS_TOKEN    API token from Settings -> API tokens
+#   variable MINIBRICKS_URL      e.g. http://minibricks-dev-123.elb.us-east-1.amazonaws.com
+#   variable MINIBRICKS_PROJECT  project slug
+#   optional MINIBRICKS_DATASET (default churn), MINIBRICKS_MODEL (default churn), MINIBRICKS_ENDPOINT
+#   optional MINIBRICKS_CLI (pip spec of the CLI) and secret MINIBRICKS_CLI_TOKEN (read access to it)
+name: ML CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  MINIBRICKS_URL: ${{ vars.MINIBRICKS_URL }}
+  MINIBRICKS_PROJECT: ${{ vars.MINIBRICKS_PROJECT }}
+  MINIBRICKS_TOKEN: ${{ secrets.MINIBRICKS_TOKEN }}
+  DATASET: ${{ vars.MINIBRICKS_DATASET || 'churn' }}
+  MODEL: ${{ vars.MINIBRICKS_MODEL || 'churn' }}
+  ENDPOINT: ${{ vars.MINIBRICKS_ENDPOINT }}
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.submit.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: Install the MiniBricks CLI
+        env:
+          CLI_TOKEN: ${{ secrets.MINIBRICKS_CLI_TOKEN }}
+        run: |
+          if [ -n "$CLI_TOKEN" ]; then
+            git config --global url."https://x-access-token:${CLI_TOKEN}@github.com/".insteadOf "https://github.com/"
+          fi
+          uv tool install "${{ vars.MINIBRICKS_CLI || 'minibricks-cli @ git+https://github.com/RodrickSia/Miniops.git#subdirectory=cli' }}"
+          mb whoami
+      - name: Submit the training job
+        id: submit
+        run: |
+          name="${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || 'main' }}"
+          run_id=$(mb job submit . --name "$name" --experiment "$MODEL" --dataset "$DATASET" --size small --json | jq -r .id)
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - name: Follow the logs
+        run: mb job logs "${{ steps.submit.outputs.run_id }}" --follow
+      - name: Result
+        run: |
+          mb job wait "${{ steps.submit.outputs.run_id }}" --json > run.json
+          mb job metrics "${{ steps.submit.outputs.run_id }}" --json | tee metrics.json
+      - name: Comment the metrics on the pull request
+        if: always() && github.event_name == 'pull_request' && hashFiles('metrics.json') != ''
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const m = JSON.parse(require("fs").readFileSync("metrics.json", "utf8"));
+            const rows = Object.entries(m.metrics).map(
+              ([name, value]) => `| ${name} | ${typeof value === "number" ? value.toFixed(4) : value} |`,
+            );
+            const body = [
+              `#### MiniBricks training run \`${m.run_id.slice(0, 8)}\`: ${m.status}`,
+              "",
+              "| Metric | Value |",
+              "|---|---|",
+              ...rows,
+            ].join("\n");
+            await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+
+  release:
+    if: github.event_name == 'push'
+    needs: train
+    runs-on: ubuntu-latest
+    steps:
+      - uses: astral-sh/setup-uv@v10
+      - name: Install the MiniBricks CLI
+        env:
+          CLI_TOKEN: ${{ secrets.MINIBRICKS_CLI_TOKEN }}
+        run: |
+          if [ -n "$CLI_TOKEN" ]; then
+            git config --global url."https://x-access-token:${CLI_TOKEN}@github.com/".insteadOf "https://github.com/"
+          fi
+          uv tool install "${{ vars.MINIBRICKS_CLI || 'minibricks-cli @ git+https://github.com/RodrickSia/Miniops.git#subdirectory=cli' }}"
+      - name: Register and promote to staging
+        id: register
+        run: |
+          version=$(mb model register "$MODEL" --run "${{ needs.train.outputs.run_id }}" --json | jq -r .version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mb model promote "$MODEL" "$version" --alias staging
+      - name: Promote to production (the project's metric gate decides)
+        id: production
+        continue-on-error: true
+        run: mb model promote "$MODEL" "${{ steps.register.outputs.version }}" --alias production
+      - name: Roll the endpoint
+        if: steps.production.outcome == 'success' && env.ENDPOINT != ''
+        run: mb deploy update "$ENDPOINT" --alias production
+      - name: Summary
+        run: |
+          {
+            echo "### $MODEL v${{ steps.register.outputs.version }}"
+            echo "- staging: yes"
+            echo "- production: ${{ steps.production.outcome == 'success' && 'yes' || 'blocked by the metric gate' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
