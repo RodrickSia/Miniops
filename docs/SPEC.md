@@ -453,3 +453,8 @@ Format: **Decision** → *Why* → *Alternatives rejected (and why)* → *Trade-
 - **Why:** each platform service account (API, MLflow, Kaniko, Terraform runner) maps to its own least-privilege IAM role with no keys in the cluster. Runner pods in project namespaces share one runner role whose S3 policy uses the `kubernetes-namespace` session tag, so a run can only reach its own project's S3 prefix.
 - **Rejected:** IRSA (needs an OIDC provider and per-role trust policy edits; Pod Identity is the newer, simpler mechanism); node instance-profile permissions (every pod would get every permission).
 - **Trade-off:** the API must create a Pod Identity association whenever it creates a project namespace.
+
+### D22. The public entry point is a Terraform-owned NLB bound to Traefik with a TargetGroupBinding
+- **Why:** Terraform creates the load balancer and its target group, so the platform URL (the NLB's DNS name) is known within the same apply and can be passed to the API, MLflow's allowed hosts and agents. Traefik's Service stays a ClusterIP; the AWS Load Balancer Controller registers its pods directly (IP targets) through a TargetGroupBinding that Argo CD deploys. `terraform destroy` removes the load balancer, because nothing in the cluster owns it.
+- **Rejected:** a `type: LoadBalancer` Service (the URL exists only after Argo CD syncs, so it needs a second apply, and a forgotten Service leaves a load balancer behind after destroy); an ALB Ingress (a second routing layer next to Traefik's IngressRoutes and ForwardAuth).
+- **Trade-off:** HTTP only until a domain and an ACM certificate are added; the node security group needs a rule for the load balancer, which Terraform adds.
