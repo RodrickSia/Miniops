@@ -1,23 +1,128 @@
 # MiniBricks
 
-A Databricks-style MLOps platform for traditional ML and light CPU deep learning:
-notebooks, training runners (serverless, BYO EC2, self-hosted), model serving,
-data versioning and per-project monitoring, running on Amazon EKS (multi-node, multi-AZ) on AWS.
+A Databricks-style MLOps platform for traditional ML and light CPU deep learning: notebooks, training
+jobs on serverless Kubernetes or your own machines, experiment tracking, a model registry with a promotion
+gate, serving endpoints with rollback, and versioned datasets with lineage. It runs on Amazon EKS across
+three availability zones, built with Terraform and deployed by Argo CD from this repository.
 
-The full specification and decision log are in [docs/SPEC.md](docs/SPEC.md).
+The specification and the decision log (why each choice was made) are in [docs/SPEC.md](docs/SPEC.md).
 
-## Layout
-| Path | Purpose |
+**Status:** the MVP is complete except monitoring. Platform dashboards, alerts and per-project metrics
+(FR-9, FR-10) are not built yet; `monitoring/` holds placeholders.
+
+## What's in the box
+
+| Path | What it is |
 |---|---|
-| `api/` | FastAPI control plane: auth, projects, run queue, scheduler, k8s + agent backends |
-| `agent/` | Runner agent for BYO EC2 / self-hosted machines (outbound-only) |
-| `ui/` | Web UI |
-| `cli/` | `mb` CLI |
-| `images/` | Base environment and serving images |
-| `infra/terraform/` | `network`, `eks`, `data`, `platform`, `compute-node` modules; `dev`/`prod` envs; `bootstrap` (state bucket, GitHub OIDC, CI roles) |
-| `deploy/helm/` | Helm chart for platform services |
-| `deploy/argocd/` | ArgoCD app-of-apps (MLflow, kube-prometheus-stack, Loki, …) |
-| `deploy/values/` | Per-environment Helm values |
-| `monitoring/` | Grafana dashboards and Prometheus alert rules (platform + project-scoped) |
-| `templates/ml-project/` | Template repo for users' ML projects with ML CI |
-| `.github/workflows/` | Platform CI, release (GitOps bump) and Terraform workflows |
+| `api/` | FastAPI control plane: auth, projects, run queue and scheduler (leader-elected), Kubernetes and agent backends, MLflow and S3 integration |
+| `ui/` | React workspace: notebooks, jobs, experiments, models, serving, data, compute, environments |
+| `agent/` | Runner agent for BYO machines; connects out to the platform, runs work in Docker |
+| `cli/` | `mb`, the command line (`mb job submit . --wait`) |
+| `images/` | Base environments (scikit-learn, XGBoost, LightGBM, PyTorch CPU), serving, MLflow, Terraform runner |
+| `deploy/helm/minibricks/` | Helm chart for the platform services |
+| `deploy/argocd/` | Argo CD app of apps: Traefik and the platform |
+| `deploy/values/` | Per-environment chart values (CI bumps the dev image tag) |
+| `deploy/kind/` | The chart on a local kind cluster |
+| `infra/terraform/` | `bootstrap` (state, CI roles, registry), modules `network`, `eks`, `data`, `platform`, `compute-node`, environments `dev` and `prod` |
+| `templates/ml-project/` | Starter repository for platform users, with ML CI |
+| `.github/workflows/` | CI, release (images and the GitOps bump) and Terraform plan/apply |
+
+## Run it on your laptop
+
+Needs Docker, [uv](https://docs.astral.sh/uv/), Node 24+ and make.
+
+```sh
+make images      # platform images and the scikit-learn environment (tag :dev)
+make up          # Postgres, S3 (SeaweedFS), MLflow, the API and the UI on http://localhost:8080
+make demo        # demo user and project, a dataset, and this computer registered as a machine
+make e2e         # train -> register -> promote -> deploy -> predict -> roll back, against the stack
+```
+
+Sign in at http://localhost:8080 as `demo` / `minibricks-demo`. `make ui-dev` serves the UI with hot reload
+on http://localhost:5173; `make test` runs every test suite and linter; `make down` stops everything.
+
+Locally there is no Kubernetes, so jobs, notebooks and endpoints run on the registered machine (the agent
+in Docker). Serverless compute needs a cluster:
+
+```sh
+make kind-up     # kind cluster, Traefik, in-cluster Postgres and S3, then the Helm chart: http://localhost:8090
+make kind-e2e    # the same lifecycle check, on serverless compute (Kubernetes Jobs and Deployments)
+make kind-down
+```
+
+## Deploy to AWS
+
+The dev environment is an EKS cluster with 3 × t3.large over three AZs, RDS PostgreSQL, S3, an NLB, and
+Argo CD. **It costs about USD 11-12 a day while it runs**; destroy it when you are not using it.
+
+Use an IAM admin user or role rather than the account's root user. You need Terraform ≥ 1.10, the AWS CLI,
+kubectl, and `gh` signed in to GitHub.
+
+**1. Account bootstrap (once).** State bucket, GitHub OIDC with CI roles, the ECR repositories, and Argo CD's
+read-only deploy key (stored in SSM):
+
+```sh
+cd infra/terraform/bootstrap
+export GITHUB_TOKEN=$(gh auth token)
+terraform init && terraform apply
+terraform output
+```
+
+**2. Images.** Either let CI build them (set the repository variables below, then
+`gh workflow run release.yml`), or build and push from your machine:
+
+```sh
+make push REGISTRY=$(terraform -chdir=infra/terraform/bootstrap output -raw image_registry) TAG=v1
+# then set image.tag: "v1" in deploy/values/dev/values.yaml and push the commit
+```
+
+**3. The environment.**
+
+```sh
+cd infra/terraform/envs/dev
+cp terraform.tfvars.example terraform.tfvars       # fill in from the bootstrap outputs
+terraform init -backend-config="bucket=$(terraform -chdir=../../bootstrap output -raw state_bucket)"
+terraform apply                                     # about 20 minutes
+aws eks update-kubeconfig --name minibricks-dev --region us-east-1
+kubectl -n argocd get applications                  # traefik and minibricks become Synced / Healthy
+terraform output public_url
+```
+
+Terraform creates the cluster, the database and buckets, the workload IAM roles, the load balancer, Argo
+CD and its root Application. Argo CD then deploys Traefik and MiniBricks from `main`. The first user to
+sign up becomes an admin.
+
+**4. CI/CD (optional).** Add the bootstrap outputs as repository variables:
+
+```sh
+gh variable set AWS_RELEASE_ROLE_ARN --body <github_role_arns.release>
+gh variable set AWS_PLAN_ROLE_ARN    --body <github_role_arns.plan>
+gh variable set AWS_APPLY_ROLE_ARN   --body <github_role_arns.apply>
+gh variable set IMAGE_REGISTRY       --body <image_registry>
+gh variable set TF_STATE_BUCKET      --body <state_bucket>
+```
+
+Then merges to `main` build and push images and bump `deploy/values/dev`, which Argo CD rolls out;
+pull requests touching `infra/terraform` get a plan as a comment; merges apply dev through the `dev`
+GitHub environment. Add required reviewers to the `dev` and `prod` environments.
+
+**Tear down.** Delete project namespaces first, so their volumes are released, then destroy:
+
+```sh
+kubectl delete namespace -l minibricks.io/managed=true --wait
+cd infra/terraform/envs/dev && terraform destroy
+```
+
+The bootstrap stack (state bucket, ECR, CI roles) costs cents a month and can stay.
+
+## Known limitations
+
+- **HTTP only.** The load balancer listens on port 80. For HTTPS, point a domain at it, add an ACM
+  certificate and a TLS listener, and set `public_url` and `api.cookieSecure`.
+- **MLflow's own UI is shared.** `/mlflow` requires a signed-in user, and MiniBricks scopes experiments
+  and models per project in its own pages and APIs, but MLflow's native UI lists every project's
+  experiments to any signed-in user.
+- **Machine agents are trusted.** A BYO machine receives registry credentials that can pull platform
+  images and push environment images. Register only machines you control.
+- **Monitoring** (FR-9, FR-10) is not built yet.
+- MLflow links printed in run logs use the in-cluster address; open runs from the MiniBricks UI instead.
