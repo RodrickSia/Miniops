@@ -1,0 +1,115 @@
+# Merges to main: build every image, push it to ECR tagged with the commit, then point dev at that tag
+# (deploy/values/dev/values.yaml). Argo CD notices the commit and rolls the platform forward.
+#
+# Every image gets the same tag, because the API derives the base environment, serving, agent and
+# Terraform runner images from its own tag. Unchanged images rebuild from the layer cache.
+#
+# Needs repository variables AWS_RELEASE_ROLE_ARN and IMAGE_REGISTRY (bootstrap outputs); without them
+# the workflow is skipped.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "deploy/values/**"
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  REGISTRY: ${{ vars.IMAGE_REGISTRY }}
+
+jobs:
+  images:
+    if: vars.AWS_RELEASE_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - {name: api, context: api, file: api/Dockerfile}
+          - {name: ui, context: ui, file: ui/Dockerfile}
+          - {name: agent, context: agent, file: agent/Dockerfile}
+          - {name: mlflow, context: images/mlflow, file: images/mlflow/Dockerfile}
+          - {name: serving, context: images, file: images/serving/Dockerfile}
+          - {name: py311-sklearn, context: images, file: images/py311-sklearn/Dockerfile}
+          - {name: terraform-runner, context: ., file: images/terraform-runner/Dockerfile}
+    steps:
+      - uses: actions/checkout@v7
+      - id: tag
+        run: echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.REGISTRY }}/${{ matrix.name }}:${{ steps.tag.outputs.tag }}
+            ${{ env.REGISTRY }}/${{ matrix.name }}:latest
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  # The PyTorch environment is built on top of the scikit-learn one.
+  torch:
+    needs: images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: images
+          file: images/py311-torch-cpu/Dockerfile
+          build-args: BASE_IMAGE=${{ env.REGISTRY }}/py311-sklearn:${{ needs.images.outputs.tag }}
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.REGISTRY }}/py311-torch-cpu:${{ needs.images.outputs.tag }}
+            ${{ env.REGISTRY }}/py311-torch-cpu:latest
+          cache-from: type=gha,scope=py311-torch-cpu
+          cache-to: type=gha,mode=max,scope=py311-torch-cpu
+
+  deploy-dev:
+    needs: [images, torch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Point dev at the new images
+        env:
+          TAG: ${{ needs.images.outputs.tag }}
+        run: |
+          sed -i -E "s|^(  tag: ).*|\1\"$TAG\"|" deploy/values/dev/values.yaml
+          git diff --exit-code deploy/values/dev/values.yaml && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy: dev runs $TAG"
+          git pull --rebase origin main
+          git push origin HEAD:main
