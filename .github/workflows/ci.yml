@@ -1,0 +1,207 @@
+# Pull requests and pushes to main: tests and linters for each part that changed, chart and Terraform
+# checks, image builds (no push) and a vulnerability and misconfiguration scan.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      agent: ${{ steps.filter.outputs.agent }}
+      cli: ${{ steps.filter.outputs.cli }}
+      ui: ${{ steps.filter.outputs.ui }}
+      deploy: ${{ steps.filter.outputs.deploy }}
+      terraform: ${{ steps.filter.outputs.terraform }}
+      images: ${{ steps.filter.outputs.images }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            api: [api/**]
+            agent: [agent/**]
+            cli: [cli/**]
+            ui: [ui/**]
+            deploy: [deploy/helm/**, deploy/argocd/**, deploy/values/**]
+            terraform: [infra/terraform/**]
+            images: [api/**, ui/**, agent/**, images/**, infra/terraform/modules/compute-node/**]
+
+  api:
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: minibricks
+          POSTGRES_PASSWORD: minibricks
+          POSTGRES_DB: minibricks_test
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U minibricks -d minibricks_test"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check app tests
+      - run: uv run ruff format --check app tests
+      - run: uv run pytest -q
+
+  agent:
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run pytest -q
+
+  cli:
+    needs: changes
+    if: needs.changes.outputs.cli == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+
+  ui:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npx prettier --check "**/*.{ts,tsx}"
+      - run: npm run lint
+      - run: npm run build
+
+  helm:
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+      - name: Lint and render the platform chart for each environment
+        run: |
+          for env in dev prod; do
+            helm lint deploy/helm/minibricks -f deploy/values/$env/values.yaml --set publicUrl=http://example.com
+            helm template minibricks deploy/helm/minibricks -n minibricks -f deploy/values/$env/values.yaml \
+              --set publicUrl=http://example.com > /dev/null
+          done
+      - name: Render the app of apps
+        run: |
+          helm lint deploy/argocd/apps
+          helm template root deploy/argocd/apps --set traefik.targetGroupArn=arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/x/y > /dev/null
+
+  terraform:
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: v0.66.0
+      - run: terraform fmt -check -recursive
+      - name: Validate every root module
+        run: |
+          for dir in bootstrap envs/dev envs/prod modules/compute-node; do
+            echo "::group::$dir"
+            terraform -chdir=$dir init -backend=false -input=false
+            terraform -chdir=$dir validate
+            echo "::endgroup::"
+          done
+      - run: tflint --recursive --config "$PWD/.tflint.hcl"
+
+  images:
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: api, context: api, file: api/Dockerfile}
+          - {name: ui, context: ui, file: ui/Dockerfile}
+          - {name: agent, context: agent, file: agent/Dockerfile}
+          - {name: mlflow, context: images/mlflow, file: images/mlflow/Dockerfile}
+          - {name: terraform-runner, context: ., file: images/terraform-runner/Dockerfile}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: false
+          tags: minibricks/${{ matrix.name }}:ci
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Vulnerable dependencies (lock files) and misconfigurations (Dockerfiles, Kubernetes, Terraform)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0" # report, do not block: base images and charts are reviewed per release
