@@ -1,0 +1,106 @@
+# Infrastructure changes: plan on pull requests (read-only role, plan posted as a comment), apply to dev
+# when they merge (admin role, only from the protected "dev" GitHub environment). prod is applied by hand
+# or through workflow_dispatch with environment "prod".
+#
+# Needs repository variables TF_STATE_BUCKET, IMAGE_REGISTRY, AWS_PLAN_ROLE_ARN and AWS_APPLY_ROLE_ARN
+# (bootstrap outputs); without them the workflow is skipped.
+name: Terraform
+
+on:
+  pull_request:
+    paths: [infra/terraform/**]
+  push:
+    branches: [main]
+    paths: [infra/terraform/envs/**, infra/terraform/modules/**]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to apply
+        type: choice
+        options: [dev, prod]
+        default: dev
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
+  TF_VAR_image_registry: ${{ vars.IMAGE_REGISTRY }}
+  TF_VAR_repo_url: git@github.com:${{ github.repository }}.git
+  TF_VAR_cluster_admin_arns: '["${{ vars.AWS_APPLY_ROLE_ARN }}"]'
+  TF_VAR_cluster_viewer_arns: '["${{ vars.AWS_PLAN_ROLE_ARN }}"]'
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request' && vars.AWS_PLAN_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    defaults:
+      run:
+        working-directory: infra/terraform/envs/dev
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+      - id: plan
+        run: |
+          set -o pipefail
+          terraform plan -no-color -lock-timeout=5m -out=tfplan | tee plan.txt
+      - name: Comment the plan on the pull request
+        if: always() && steps.plan.outcome != 'skipped'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require("fs");
+            const path = "infra/terraform/envs/dev/plan.txt";
+            let plan = fs.existsSync(path) ? fs.readFileSync(path, "utf8") : "(no plan output)";
+            const summary = (plan.match(/^Plan: .*$/m) || plan.match(/^No changes\..*$/m) || ["See the log"])[0];
+            if (plan.length > 60000) plan = "…" + plan.slice(-60000);
+            const body = [
+              `#### Terraform plan for dev: ${{ steps.plan.outcome }}`,
+              `**${summary}**`,
+              "<details><summary>Plan</summary>",
+              "",
+              "```",
+              plan,
+              "```",
+              "</details>",
+            ].join("\n");
+            await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+
+  apply:
+    if: github.event_name != 'pull_request' && vars.AWS_APPLY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'dev' }}
+    concurrency:
+      group: terraform-${{ inputs.environment || 'dev' }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: infra/terraform/envs/${{ inputs.environment || 'dev' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-duration-seconds: 3600
+      - run: terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+      - run: terraform apply -auto-approve -lock-timeout=10m
