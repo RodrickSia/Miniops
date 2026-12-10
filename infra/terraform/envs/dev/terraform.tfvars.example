@@ -3,8 +3,12 @@ image_registry       = "123456789012.dkr.ecr.us-east-1.amazonaws.com/minibricks"
 repo_url             = "git@github.com:RodrickSia/Miniops.git"
 deploy_key_parameter = "/minibricks/argocd/repo-ssh-key"
 
-# CI roles (bootstrap output github_role_arns)
-cluster_admin_arns  = ["arn:aws:iam::123456789012:role/minibricks-github-apply"]
+# Everyone who runs terraform apply: you (aws sts get-caller-identity --query Arn) and the CI apply role.
+# The CI plan role reads the cluster. Roles from bootstrap output github_role_arns.
+cluster_admin_arns = [
+  "arn:aws:iam::123456789012:user/admin",
+  "arn:aws:iam::123456789012:role/minibricks-github-apply",
+]
 cluster_viewer_arns = ["arn:aws:iam::123456789012:role/minibricks-github-plan"]
 
 # Lock the Kubernetes API down to your address once you know it

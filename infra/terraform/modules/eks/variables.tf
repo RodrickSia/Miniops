@@ -68,7 +68,7 @@ variable "control_plane_log_types" {
 }
 
 variable "admin_principal_arns" {
-  description = "IAM principals given cluster admin (for example the CI apply role)."
+  description = "IAM principals given cluster admin and KMS key administration: everyone who runs terraform apply (operators and the CI apply role)."
   type        = list(string)
   default     = []
 }

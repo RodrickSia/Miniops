@@ -2,6 +2,23 @@
 # (no IRSA, no node permissions for pods); Kubernetes Secrets are encrypted with a KMS key; VPC CNI
 # enforces NetworkPolicy, which isolates project namespaces.
 
+data "aws_caller_identity" "current" {}
+
+# Whoever runs Terraform also deploys into the cluster (the Kubernetes and Helm providers), so they need an
+# access entry of their own. Fail at plan time, naming the ARN to add, rather than halfway through apply.
+# Nothing references this data source: it is read for its postcondition.
+# tflint-ignore: terraform_unused_declarations
+data "aws_iam_session_context" "current" {
+  arn = data.aws_caller_identity.current.arn
+
+  lifecycle {
+    postcondition {
+      condition     = contains(concat(var.admin_principal_arns, var.viewer_principal_arns), self.issuer_arn)
+      error_message = "${self.issuer_arn} runs Terraform but has no cluster access: add it to cluster_admin_arns."
+    }
+  }
+}
+
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
   version = "~> 21.30"
@@ -15,8 +32,12 @@ module "eks" {
   endpoint_public_access       = true
   endpoint_public_access_cidrs = var.public_access_cidrs
 
-  enable_irsa                              = false
-  enable_cluster_creator_admin_permissions = true
+  enable_irsa = false
+  # Access comes only from the lists below. The module's "cluster creator" entry follows whoever runs
+  # Terraform, so an apply from CI after one from a laptop would take the operator's access away (and
+  # collide with the CI role's own entry). The KMS key administrators would move the same way.
+  enable_cluster_creator_admin_permissions = false
+  kms_key_administrators                   = var.admin_principal_arns
   enabled_log_types                        = var.control_plane_log_types
   cloudwatch_log_group_retention_in_days   = 7
 

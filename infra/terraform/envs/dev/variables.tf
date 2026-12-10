@@ -57,7 +57,7 @@ variable "node_count" {
 }
 
 variable "cluster_admin_arns" {
-  description = "Extra IAM principals with cluster admin, e.g. the CI apply role (bootstrap output github_role_arns.apply)."
+  description = "IAM principals with cluster admin: everyone who runs terraform apply, so your own IAM user or role and the CI apply role (bootstrap output github_role_arns.apply)."
   type        = list(string)
   default     = []
 }
