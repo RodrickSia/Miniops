@@ -63,7 +63,7 @@ jobs:
         working-directory: api
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # setup-uv publishes no major-version tag
         with:
           enable-cache: true
       - run: uv sync --locked
@@ -80,7 +80,7 @@ jobs:
         working-directory: agent
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # setup-uv publishes no major-version tag
         with:
           enable-cache: true
       - run: uv sync --locked
@@ -96,7 +96,7 @@ jobs:
         working-directory: cli
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # setup-uv publishes no major-version tag
         with:
           enable-cache: true
       - run: uv sync --locked

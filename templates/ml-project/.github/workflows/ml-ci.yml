@@ -33,7 +33,7 @@ jobs:
       run_id: ${{ steps.submit.outputs.run_id }}
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # setup-uv publishes no major-version tag
       - name: Install the MiniBricks CLI
         env:
           CLI_TOKEN: ${{ secrets.MINIBRICKS_CLI_TOKEN }}
@@ -78,7 +78,7 @@ jobs:
     needs: train
     runs-on: ubuntu-latest
     steps:
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # setup-uv publishes no major-version tag
       - name: Install the MiniBricks CLI
         env:
           CLI_TOKEN: ${{ secrets.MINIBRICKS_CLI_TOKEN }}
