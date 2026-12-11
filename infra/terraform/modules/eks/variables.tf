@@ -32,9 +32,14 @@ variable "node_instance_types" {
 }
 
 variable "node_capacity_type" {
-  description = "ON_DEMAND or SPOT."
+  description = "ON_DEMAND or SPOT. Spot nodes cost far less but can be reclaimed with two minutes' notice."
   type        = string
   default     = "ON_DEMAND"
+
+  validation {
+    condition     = contains(["ON_DEMAND", "SPOT"], var.node_capacity_type)
+    error_message = "node_capacity_type must be ON_DEMAND or SPOT."
+  }
 }
 
 variable "node_min_size" {

@@ -12,6 +12,11 @@ cluster_admin_arns = [
 ]
 cluster_viewer_arns = ["arn:aws:iam::123456789012:role/minibricks-github-plan"]
 
+# Spot workers: about a third of the on-demand price, reclaimable with two minutes' notice (the node group
+# drains a node and replaces it). Seven 2 vCPU / 8 GiB types, so Spot can fall back between them.
+node_capacity_type  = "SPOT"
+node_instance_types = ["t3.large", "t3a.large", "m6a.large", "m6i.large", "m5a.large", "m5.large", "m7i-flex.large"]
+
 # The Kubernetes API is open to any address and guarded by IAM. Restricting it to your own address also
 # shuts out GitHub-hosted runners, so only do that if CI does not apply.
 # api_access_cidrs = ["203.0.113.7/32"]

@@ -243,7 +243,7 @@ BYO EC2 and BYO self-hosted use the **same agent**. EC2 only adds a Terraform li
 - **Reproducibility:** every model can be traced to a Git commit, a DVC hash, an image digest and its parameters.
 - **Performance targets:** scheduling latency < 10 s; serverless pod start < 10 s; serving p95 < 200 ms for a sklearn model.
 - **Backups:** RDS automated snapshots; S3 versioning; the EKS control plane (etcd) is backed up by AWS, and all cluster state is reproducible from Git.
-- **Cost (dev, us-east-1):** EKS control plane $2.40, 3× t3.large on-demand $5.99, one NAT gateway $1.08, NLB $0.54, RDS db.t4g.micro $0.38, public IPv4 and EBS about $0.87: roughly **$11.30 per day**. Run `terraform destroy` when you are not demoing.
+- **Cost (dev, us-east-1):** EKS control plane $2.40, three Spot workers $1.90–2.90 (on-demand t3.large: $5.99), one NAT gateway $1.08, NLB $0.54, RDS db.t4g.micro with storage $0.46, four public IPv4 addresses $0.48, EBS $0.63: roughly **$7.50–8.50 per day** on Spot, $11.60 on demand. Run `terraform destroy` when you are not demoing.
 - **IaC:** no resources are created by hand in the AWS console.
 
 ---
@@ -366,8 +366,9 @@ Format: **Decision** → *Why* → *Alternatives rejected (and why)* → *Trade-
 
 ### D3. Multi-node, multi-AZ worker pool: an EKS managed node group of 3 × t3.large (revised)
 - **Why:** three nodes in three AZs survive the loss of a node or a whole AZ. A managed node group replaces failed nodes, drains nodes during upgrades and needs no hand-written bootstrap. t3.large (2 vCPU, 8 GiB, 35 pods per node with the VPC CNI) fits the platform services plus a few serverless runs; t3.medium is limited to 17 pods per node, which the platform alone would nearly fill.
-- **Rejected:** a single node (no fault tolerance); spot instances (cheaper, but a reclaimed node in the middle of a demo hurts more than it saves; a STRETCH option for runner capacity); Fargate (no DaemonSets, so no image pre-puller and slower cold starts); Karpenter (better bin-packing, but more moving parts than a fixed pool needs).
+- **Rejected:** a single node (no fault tolerance); Spot for prod (a reclaimed node in the middle of a demo hurts more than it saves); Fargate (no DaemonSets, so no image pre-puller and slower cold starts); Karpenter (better bin-packing, but more moving parts than a fixed pool needs).
 - **Trade-off:** about $6 per day for on-demand nodes, plus cross-AZ data transfer.
+- **Revision:** dev now runs the node group on Spot (`node_capacity_type = "SPOT"` with seven interchangeable 2 vCPU / 8 GiB types) to stretch the credits: $2–3 a day for the nodes instead of $6. A reclaimed node is drained and replaced within minutes, which the replicated API and its disruption budget absorb. Before a demo, `node_capacity_type = "ON_DEMAND"` restores predictability (it replaces the node group); prod stays on demand.
 
 ### D4. Stateless API with leader election for the scheduler
 - **Why:** any API replica can handle a request, so you can scale out and survive node loss. Tasks that must run only once (the scheduler loop, reconcilers, the drift cron) take a **Kubernetes `Lease`**, so exactly one replica runs them and another takes over within seconds if it dies.

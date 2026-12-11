@@ -50,6 +50,12 @@ variable "node_instance_types" {
   default     = ["t3.large"]
 }
 
+variable "node_capacity_type" {
+  description = "ON_DEMAND or SPOT. With SPOT, list several instance types of the same size so a reclaimed type can be replaced by another."
+  type        = string
+  default     = "ON_DEMAND"
+}
+
 variable "node_count" {
   description = "Workers (one per AZ at three)."
   type        = number

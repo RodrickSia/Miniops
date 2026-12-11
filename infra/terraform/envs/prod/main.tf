@@ -80,6 +80,7 @@ module "eks" {
   subnet_ids            = module.network.private_subnet_ids
   public_access_cidrs   = var.api_access_cidrs
   node_instance_types   = var.node_instance_types
+  node_capacity_type    = var.node_capacity_type
   node_min_size         = var.node_count
   node_desired_size     = var.node_count
   node_max_size         = var.node_count + 2

@@ -53,7 +53,8 @@ make kind-down
 ## Deploy to AWS
 
 The dev environment is an EKS cluster with 3 × t3.large over three AZs, RDS PostgreSQL, S3, an NLB, and
-Argo CD. **It costs about USD 11-12 a day while it runs**; destroy it when you are not using it.
+Argo CD. **It costs about USD 7.50-8.50 a day while it runs** with Spot workers, as the example settings
+have it (about USD 11.60 on demand); destroy it when you are not using it.
 
 Use an IAM admin user or role rather than the account's root user. You need Terraform ≥ 1.10, the AWS CLI,
 kubectl, and `gh` signed in to GitHub.
