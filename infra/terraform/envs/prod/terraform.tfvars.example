@@ -1,4 +1,5 @@
-# cp terraform.tfvars.example terraform.tfvars, then fill in from: terraform -chdir=../../bootstrap output
+# cp terraform.tfvars.example terraform.tfvars, fill it in from: terraform -chdir=../../bootstrap output,
+# and commit it: local runs and CI must apply with the same values (nothing in here is secret).
 image_registry       = "123456789012.dkr.ecr.us-east-1.amazonaws.com/minibricks"
 repo_url             = "git@github.com:RodrickSia/Miniops.git"
 deploy_key_parameter = "/minibricks/argocd/repo-ssh-key"
@@ -11,5 +12,6 @@ cluster_admin_arns = [
 ]
 cluster_viewer_arns = ["arn:aws:iam::123456789012:role/minibricks-github-plan"]
 
-# Lock the Kubernetes API down to your address once you know it
+# The Kubernetes API is open to any address and guarded by IAM. Restricting it to your own address also
+# shuts out GitHub-hosted runners, so only do that if CI does not apply.
 # api_access_cidrs = ["203.0.113.7/32"]

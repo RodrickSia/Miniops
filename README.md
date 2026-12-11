@@ -80,7 +80,8 @@ make push REGISTRY=$(terraform -chdir=infra/terraform/bootstrap output -raw imag
 
 ```sh
 cd infra/terraform/envs/dev
-cp terraform.tfvars.example terraform.tfvars       # fill in from the bootstrap outputs
+cp terraform.tfvars.example terraform.tfvars       # fill in from the bootstrap outputs, add your own ARN
+git add terraform.tfvars && git commit -m "infra: dev settings" && git push   # CI applies with the same file
 terraform init -backend-config="bucket=$(terraform -chdir=../../bootstrap output -raw state_bucket)"
 terraform apply                                     # about 20 minutes
 aws eks update-kubeconfig --name minibricks-dev --region us-east-1
@@ -88,9 +89,10 @@ kubectl -n argocd get applications                  # traefik and minibricks bec
 terraform output public_url
 ```
 
-Terraform creates the cluster, the database and buckets, the workload IAM roles, the load balancer, Argo
-CD and its root Application. Argo CD then deploys Traefik and MiniBricks from `main`. The first user to
-sign up becomes an admin.
+`cluster_admin_arns` must list everyone who runs `terraform apply` (you and the CI apply role): the plan
+stops with the ARN to add if the identity running it has no cluster access. Terraform creates the cluster,
+the database and buckets, the workload IAM roles, the load balancer, Argo CD and its root Application.
+Argo CD then deploys Traefik and MiniBricks from `main`. The first user to sign up becomes an admin.
 
 **4. CI/CD (optional).** Add the bootstrap outputs as repository variables:
 

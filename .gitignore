@@ -13,6 +13,8 @@ dist/
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+# Environment settings are not secret and must be the same for local and CI applies
+!infra/terraform/envs/*/terraform.tfvars
 .terraform.lock.hcl.bak
 crash.log
 # Secrets / env
