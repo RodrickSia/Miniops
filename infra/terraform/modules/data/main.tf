@@ -26,7 +26,7 @@ resource "aws_security_group" "db" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "db" {
-  for_each = toset(var.client_security_group_ids)
+  for_each = var.client_security_groups # static keys: the IDs are only known once the cluster exists
 
   security_group_id            = aws_security_group.db.id
   description                  = "PostgreSQL from the cluster"

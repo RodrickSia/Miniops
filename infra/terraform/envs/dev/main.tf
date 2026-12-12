@@ -91,11 +91,14 @@ module "eks" {
 module "data" {
   source = "../../modules/data"
 
-  name                      = var.name
-  vpc_id                    = module.network.vpc_id
-  subnet_ids                = module.network.private_subnet_ids
-  client_security_group_ids = [module.eks.node_security_group_id, module.eks.cluster_primary_security_group_id]
-  force_destroy             = true # dev: destroy takes the buckets with it
+  name       = var.name
+  vpc_id     = module.network.vpc_id
+  subnet_ids = module.network.private_subnet_ids
+  client_security_groups = {
+    nodes   = module.eks.node_security_group_id
+    cluster = module.eks.cluster_primary_security_group_id
+  }
+  force_destroy = true # dev: destroy takes the buckets with it
 }
 
 module "platform" {

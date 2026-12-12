@@ -93,14 +93,17 @@ module "eks" {
 module "data" {
   source = "../../modules/data"
 
-  name                      = var.name
-  vpc_id                    = module.network.vpc_id
-  subnet_ids                = module.network.private_subnet_ids
-  client_security_group_ids = [module.eks.node_security_group_id, module.eks.cluster_primary_security_group_id]
-  db_instance_class         = var.db_instance_class
-  db_multi_az               = true
-  db_backup_retention_days  = 7
-  deletion_protection       = true
+  name       = var.name
+  vpc_id     = module.network.vpc_id
+  subnet_ids = module.network.private_subnet_ids
+  client_security_groups = {
+    nodes   = module.eks.node_security_group_id
+    cluster = module.eks.cluster_primary_security_group_id
+  }
+  db_instance_class        = var.db_instance_class
+  db_multi_az              = true
+  db_backup_retention_days = 7
+  deletion_protection      = true
 }
 
 module "platform" {

@@ -13,9 +13,9 @@ variable "subnet_ids" {
   type        = list(string)
 }
 
-variable "client_security_group_ids" {
-  description = "Security groups allowed to reach PostgreSQL (the EKS workers: pods use their group)."
-  type        = list(string)
+variable "client_security_groups" {
+  description = "Security groups allowed to reach PostgreSQL (the EKS workers: pods use their group), by a name fixed in configuration."
+  type        = map(string)
 }
 
 variable "db_instance_class" {
