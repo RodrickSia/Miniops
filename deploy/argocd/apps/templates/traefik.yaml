@@ -41,8 +41,7 @@ spec:
             expose: {default: false}
         ingressRoute:
           dashboard: {enabled: false}
-        logs:
-          access: {enabled: true}
+        accessLog: {enabled: true}
   destination:
     server: https://kubernetes.default.svc
     namespace: traefik
