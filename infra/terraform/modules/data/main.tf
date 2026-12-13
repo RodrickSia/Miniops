@@ -70,9 +70,9 @@ resource "aws_db_instance" "this" {
 # --- S3 -------------------------------------------------------------------------------------------
 
 locals {
-  buckets = {
-    artifacts = "Run sources, build contexts and MLflow artifacts"
-    data      = "Datasets, in a DVC-compatible layout per project"
+  buckets = { # tag values: S3 rejects commas
+    artifacts = "Run sources and build contexts and MLflow artifacts"
+    data      = "Datasets in a DVC-compatible layout per project"
     machines  = "Terraform state of BYO EC2 machines"
   }
 }
