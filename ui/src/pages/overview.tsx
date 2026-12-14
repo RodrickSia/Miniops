@@ -1,8 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
-import type { ReactNode } from "react"
 import { Link } from "react-router"
 import {
-  ArrowRight01Icon,
   CpuIcon,
   CubeIcon,
   Database01Icon,
@@ -115,41 +113,6 @@ export default function OverviewPage() {
           </Section>
 
           <div className="flex flex-col gap-6">
-            <Section title="Get started">
-              <div className="flex flex-col overflow-hidden rounded-lg border bg-card">
-                <Step
-                  n={1}
-                  to={`${base}/workspace?new=notebook`}
-                  title="Explore in a notebook"
-                  text="Attach to a notebook server and run cells."
-                />
-                <Step
-                  n={2}
-                  to={`${base}/data?upload=1`}
-                  title="Version a dataset"
-                  text="Uploads are stored DVC-compatible."
-                />
-                <Step
-                  n={3}
-                  to={`${base}/jobs?new=1`}
-                  title="Run a training job"
-                  text="Serverless or on your own machine."
-                />
-                <Step
-                  n={4}
-                  to={`${base}/models`}
-                  title="Register and promote"
-                  text={`Production needs ${project.gate_metric} ${project.gate_direction === "max" ? "≥" : "≤"} ${metric(project.gate_threshold)}.`}
-                />
-                <Step
-                  n={5}
-                  to={`${base}/serving?new=1`}
-                  title="Deploy an endpoint"
-                  text="Rolling updates and one-click rollback."
-                />
-              </div>
-            </Section>
-
             <Section title="Compute today">
               <Card size="sm">
                 <CardContent className="flex flex-col gap-4">
@@ -224,37 +187,6 @@ function Stat({
           </CardTitle>
         </CardHeader>
       </Card>
-    </Link>
-  )
-}
-
-function Step({
-  n,
-  to,
-  title,
-  text,
-}: {
-  n: number
-  to: string
-  title: string
-  text: ReactNode
-}) {
-  return (
-    <Link
-      to={to}
-      className="group flex items-center gap-3 border-b px-3 py-2.5 last:border-b-0 hover:bg-muted/50"
-    >
-      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent font-mono text-[11px] font-semibold text-accent-foreground">
-        {n}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="font-medium">{title}</span>
-        <span className="truncate text-xs text-muted-foreground">{text}</span>
-      </span>
-      <Icon
-        icon={ArrowRight01Icon}
-        className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-      />
     </Link>
   )
 }
