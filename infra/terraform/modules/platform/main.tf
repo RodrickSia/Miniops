@@ -74,7 +74,7 @@ resource "kubernetes_secret_v1" "platform" {
 
   data = {
     MB_DATABASE_URL          = "postgresql+psycopg://${local.db_endpoint}/minibricks"
-    MLFLOW_BACKEND_STORE_URI = "postgresql://${local.db_endpoint}/mlflow"
+    MLFLOW_BACKEND_STORE_URI = "postgresql+psycopg2://${local.db_endpoint}/mlflow" # the MLflow image ships psycopg2
     MB_JWT_SECRET            = random_password.jwt.result
     # Fernet wants URL-safe base64
     MB_FERNET_KEY = replace(replace(random_bytes.fernet.base64, "+", "-"), "/", "_")
