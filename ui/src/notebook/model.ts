@@ -1,4 +1,5 @@
 import type { NotebookCell, NotebookContent, NotebookOutput } from "@/lib/types"
+import { randomHex } from "@/lib/id"
 
 export type CellType = "code" | "markdown"
 
@@ -28,7 +29,7 @@ export interface NotebookState {
   version: number
 }
 
-const newId = () => crypto.randomUUID().slice(0, 8)
+const newId = () => randomHex(8)
 
 const joinSource = (source: string | string[] | undefined) =>
   Array.isArray(source) ? source.join("") : (source ?? "")

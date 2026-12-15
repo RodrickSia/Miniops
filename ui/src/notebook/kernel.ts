@@ -1,3 +1,5 @@
+import { randomHex } from "@/lib/id"
+
 /**
  * Minimal Jupyter kernel client (messaging protocol 5.3, JSON websocket framing).
  *
@@ -50,7 +52,7 @@ interface Pending {
   idle: boolean
 }
 
-const uuid = () => crypto.randomUUID().replace(/-/g, "")
+const uuid = () => randomHex(32)
 
 export class KernelConnection {
   status: KernelStatus = "disconnected"

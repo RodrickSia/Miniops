@@ -10,6 +10,33 @@ import {
 } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
+/**
+ * navigator.clipboard only exists in secure contexts (HTTPS or localhost). On a plain-HTTP deployment,
+ * fall back to copying from a hidden textarea.
+ */
+async function copyText(value: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value)
+      return true
+    } catch {
+      // fall through to the textarea copy
+    }
+  }
+  const area = document.createElement("textarea")
+  area.value = value
+  area.setAttribute("readonly", "")
+  area.style.position = "fixed"
+  area.style.opacity = "0"
+  document.body.appendChild(area)
+  area.select()
+  try {
+    return document.execCommand("copy")
+  } finally {
+    area.remove()
+  }
+}
+
 export function CopyButton({
   value,
   label = "Copy",
@@ -21,7 +48,7 @@ export function CopyButton({
 }) {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
-    await navigator.clipboard.writeText(value)
+    if (!(await copyText(value))) return
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1500)
   }
