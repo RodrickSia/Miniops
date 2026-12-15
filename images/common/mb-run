@@ -106,7 +106,7 @@ def fetch_dataset() -> None:
     os.environ["MB_DATASET_PATH"] = str(dest)
 
 
-def mlflow_client(params: dict):
+def mlflow_client():
     run_id = os.environ.get("MLFLOW_RUN_ID")
     if not run_id:
         return None
@@ -114,8 +114,6 @@ def mlflow_client(params: dict):
         from mlflow import MlflowClient
 
         client = MlflowClient()
-        for key, value in params.items():
-            client.log_param(run_id, key, value)
         tags = {"mb.run_id": os.environ.get("MB_RUN_ID", ""), "mb.project": os.environ.get("MB_PROJECT", "")}
         if os.environ.get("MB_GIT_COMMIT"):
             tags["mlflow.source.git.commit"] = os.environ["MB_GIT_COMMIT"]
@@ -128,6 +126,22 @@ def mlflow_client(params: dict):
     except Exception as exc:  # noqa: BLE001
         log(f"MLflow is not reachable, continuing without it: {exc}")
         return None
+
+
+def record_params(client, params: dict) -> None:
+    """Record the job's parameters the script did not log itself. They are written after the script, not
+    before: MLflow never changes a logged param, so a script logging the same key in another form (C=1.0
+    for --param C=1) would crash on the platform's copy."""
+    run_id = os.environ.get("MLFLOW_RUN_ID")
+    if client is None or not run_id or not params:
+        return
+    try:
+        logged = client.get_run(run_id).data.params
+        for key, value in params.items():
+            if key not in logged:
+                client.log_param(run_id, key, value)
+    except Exception as exc:  # noqa: BLE001
+        log(f"could not record the job parameters: {exc}")
 
 
 def close_mlflow_run(client, succeeded: bool) -> None:
@@ -154,9 +168,9 @@ def main() -> int:
         fetch_dataset()
     except Exception as exc:  # noqa: BLE001
         log(f"setup failed: {exc}")
-        close_mlflow_run(mlflow_client({}), succeeded=False)
+        close_mlflow_run(mlflow_client(), succeeded=False)
         return 1
-    client = mlflow_client(params)
+    client = mlflow_client()
     for key, value in params.items():
         os.environ[f"MB_PARAM_{key.upper()}"] = str(value)
     entrypoint = os.environ.get("MB_ENTRYPOINT", "python main.py")
@@ -164,6 +178,7 @@ def main() -> int:
     child = subprocess.Popen(["bash", "-c", entrypoint], cwd=SRC)
     signal.signal(signal.SIGTERM, lambda *_: child.terminate())
     code = child.wait()
+    record_params(client, params)
     close_mlflow_run(client, succeeded=code == 0)
     log(f"finished with exit code {code}")
     return code
