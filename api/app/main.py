@@ -13,6 +13,8 @@ from sqlalchemy import text
 from app import routers as routers_pkg
 from app.config import get_settings
 from app.db import get_engine, init_db
+from app.services import platform_metrics
+from app.services.http_metrics import HttpMetricsMiddleware
 
 log = logging.getLogger("minibricks")
 
@@ -58,6 +60,8 @@ def create_app() -> FastAPI:
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
+    application.add_middleware(HttpMetricsMiddleware)
+    platform_metrics.register()
     if settings.extra_cors_origins:
         application.add_middleware(
             CORSMiddleware,

@@ -102,6 +102,18 @@ class Settings(BaseSettings):
     agent_image: str = ""  # defaults to {image_registry}/agent:{image_tag}
 
     # --- defaults -------------------------------------------------------------------------
+    # Monitoring (FR-9, FR-10). Empty URLs turn the query proxy off.
+    prometheus_url: str = ""  # e.g. http://kube-prometheus-stack-prometheus.monitoring:9090
+    loki_url: str = ""  # e.g. http://loki.monitoring:3100
+    monitoring_namespace: str = "monitoring"
+    alert_crds_enabled: bool = False  # write PrometheusRule and AlertmanagerConfig objects (needs the CRDs)
+    grafana_public_path: str = "/grafana"
+    drift_interval_minutes: int = 60
+    drift_window_hours: int = 24
+    drift_min_rows: int = 30
+    inference_max_batch_bytes: int = 5_000_000
+    deployment_token_ttl_days: int = 365
+
     default_max_concurrent_runs: int = 4
     default_max_cpu_hours_per_day: float = 48.0
     seed_base_environments: bool = True

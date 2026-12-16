@@ -14,7 +14,8 @@ KIND_NOTEBOOK = "notebook"
 KIND_SERVING = "serving"
 KIND_BUILD = "build"
 KIND_TERRAFORM = "terraform"
-RUN_KINDS = (KIND_JOB, KIND_NOTEBOOK, KIND_SERVING, KIND_BUILD, KIND_TERRAFORM)
+KIND_DRIFT = "drift"  # scheduled Evidently job of an endpoint (FR-9.3)
+RUN_KINDS = (KIND_JOB, KIND_NOTEBOOK, KIND_SERVING, KIND_BUILD, KIND_TERRAFORM, KIND_DRIFT)
 LONG_RUNNING_KINDS = (KIND_NOTEBOOK, KIND_SERVING)
 
 # Lifecycle (FR-5.2): queued -> scheduled -> running -> succeeded | failed | cancelled
