@@ -1,0 +1,25 @@
+[project]
+name = "minibricks-e2e"
+version = "0.1.0"
+description = "End-to-end tests against a running MiniBricks (kind or AWS)"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8.3", "httpx>=0.28", "ruff>=0.8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+addopts = "-ra -x"
+markers = [
+  "slow: waits for real pods (jobs, notebooks, endpoints)",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
