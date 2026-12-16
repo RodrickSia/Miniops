@@ -9,6 +9,7 @@ import {
   useParams,
 } from "react-router"
 import {
+  Activity01Icon,
   Add01Icon,
   ArrowDown01Icon,
   CpuIcon,
@@ -98,6 +99,7 @@ function projectNav(slug: string): { label: string; items: NavItem[] }[] {
         },
         { label: "Models", to: `${base}/models`, icon: CubeIcon },
         { label: "Serving", to: `${base}/serving`, icon: Rocket01Icon },
+        { label: "Monitoring", to: `${base}/monitoring`, icon: Activity01Icon },
       ],
     },
     {

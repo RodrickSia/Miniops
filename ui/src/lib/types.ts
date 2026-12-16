@@ -336,3 +336,161 @@ export interface Member {
   user: User
   role: Role
 }
+
+// --- monitoring (FR-9) --------------------------------------------------------------------------
+
+/** A Prometheus series: its labels and [unix seconds, value] points. */
+export interface Series {
+  labels: Record<string, string>
+  points: [number, number][]
+}
+
+export interface InstantValue {
+  labels: Record<string, string>
+  value: number
+}
+
+export interface JobStats {
+  hours: number
+  total: number
+  by_status: Record<string, number>
+  failure_rate: number | null
+  duration_seconds: { mean: number | null; p95: number | null }
+  queue_wait_seconds: { mean: number | null; p95: number | null }
+  per_hour: { hour: string; succeeded: number; failed: number; other: number }[]
+}
+
+export interface MonitoringMachine {
+  id: string
+  name: string
+  type: string
+  status: string
+  labels: string[]
+  last_heartbeat_at: string | null
+  cpu_percent: number | null
+  memory_percent: number | null
+  disk_percent: number | null
+}
+
+export interface MonitoringOverview {
+  metrics_enabled: boolean
+  logs_enabled: boolean
+  metrics_error: string | null
+  grafana_path: string | null
+  jobs: JobStats
+  endpoints: {
+    name: string
+    model: string
+    version: string
+    status: string
+    logged_rows_24h: number
+    drift_share: number | null
+    dataset_drift: boolean | null
+    drift_checked_at: string | null
+  }[]
+  machines: MonitoringMachine[]
+  alerts: { rules: number; firing: number }
+}
+
+export interface MonitoringJobs extends JobStats {
+  cpu: Series[]
+  memory: Series[]
+  quota: Record<string, { used?: number; hard?: number }>
+  metrics_error: string | null
+}
+
+export interface MonitoringModel {
+  name: string
+  aliases: Record<string, string>
+  versions: {
+    version: string
+    created_at: string | number | null
+    aliases: string[]
+    metrics: Record<string, number>
+    endpoints: string[]
+  }[]
+}
+
+export interface EndpointMetrics {
+  name: string
+  model: string
+  version: string
+  status: string
+  rps: Series[]
+  error_rate: Series[]
+  p50: Series[]
+  p95: Series[]
+  p99: Series[]
+  prediction_classes: InstantValue[]
+  prediction_buckets: InstantValue[]
+  metrics_error: string | null
+  logged_rows_24h: number
+  settings: {
+    sample_rate: number
+    pii_fields: string[]
+    drift_enabled: boolean
+  }
+}
+
+export interface DriftFeature {
+  score: number
+  value: number
+  drifted: boolean
+  method: string
+  threshold: number
+}
+
+export interface DriftReport {
+  id: string
+  endpoint: string
+  model_version: string
+  reference: string
+  reference_rows: number
+  current_rows: number
+  drift_share: number | null
+  dataset_drift: boolean | null
+  features: Record<string, DriftFeature>
+  run_id: string | null
+  created_at: string
+  has_report: boolean
+}
+
+export interface LogsOut {
+  lines: {
+    ts: number
+    line: string
+    pod: string | null
+    container: string | null
+    run_id: string | null
+    endpoint: string | null
+    kind: string | null
+  }[]
+  error: string | null
+  enabled: boolean
+}
+
+export interface AlertRule {
+  id: string
+  name: string
+  kind: string
+  endpoint: string | null
+  threshold: number
+  for_minutes: number
+  channel: string
+  target_hint: string | null
+  enabled: boolean
+  sync_error: string | null
+  created_at: string
+  description: string
+}
+
+export interface AlertsOut {
+  rules: AlertRule[]
+  firing: {
+    alert: string | null
+    rule: string | null
+    endpoint: string | null
+    machine: string | null
+  }[]
+  error?: string | null
+}
