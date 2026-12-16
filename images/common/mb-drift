@@ -1,0 +1,159 @@
+#!/opt/venv/bin/python
+"""Drift job (FR-9.3): compare an endpoint's recent inference data with its training dataset version.
+
+The platform hands over presigned URLs (GET /api/run/drift/inputs); this job runs Evidently's
+DataDriftPreset on the input columns both sides share and posts per-feature results and the HTML report
+back (POST /api/run/drift/result). It never needs cloud credentials.
+
+Per-feature score: 1 - p-value for statistical tests (K-S, Z-test, chi-square), the distance itself for
+distance methods (Wasserstein, Jensen-Shannon, PSI). Higher always means more drift.
+"""
+
+import io
+import json
+import os
+import sys
+import tempfile
+
+import pandas as pd
+import requests
+
+API = os.environ.get("MB_API_URL", "").rstrip("/")
+HEADERS = {"Authorization": f"Bearer {os.environ.get('MB_TOKEN', '')}"}
+MAX_REFERENCE_ROWS = 50_000
+
+
+def log(message: str) -> None:
+    print(f"[mb-drift] {message}", flush=True)
+
+
+def read_table(content: bytes, filename: str) -> pd.DataFrame:
+    name = filename.lower()
+    if name.endswith(".parquet"):
+        return pd.read_parquet(io.BytesIO(content))
+    if name.endswith((".jsonl", ".ndjson")):
+        return pd.read_json(io.BytesIO(content), lines=True)
+    if name.endswith(".json"):
+        return pd.read_json(io.BytesIO(content))
+    if name.endswith(".tsv"):
+        return pd.read_csv(io.BytesIO(content), sep="\t")
+    return pd.read_csv(io.BytesIO(content))
+
+
+def download(url: str) -> bytes:
+    resp = requests.get(url, timeout=120)
+    resp.raise_for_status()
+    return resp.content
+
+
+def comparable_columns(reference: pd.DataFrame, current: pd.DataFrame) -> list[str]:
+    """Input columns found on both sides. Platform columns (_prediction, _ts...) and PII-masked columns
+    are left out: masked values can never match the raw training values."""
+    columns = []
+    for column in current.columns:
+        if str(column).startswith("_") or column not in reference.columns:
+            continue
+        values = current[column].dropna().astype(str)
+        if len(values) and values.str.startswith("pii:").all():
+            continue
+        columns.append(column)
+    return columns
+
+
+def align_types(reference: pd.DataFrame, current: pd.DataFrame, columns: list[str]) -> None:
+    """JSON requests turn ints into floats and numbers into strings now and then: follow the reference."""
+    for column in columns:
+        if pd.api.types.is_numeric_dtype(reference[column]):
+            current[column] = pd.to_numeric(current[column], errors="coerce")
+        else:
+            reference[column] = reference[column].astype(str)
+            current[column] = current[column].astype(str)
+
+
+def summarize(report_dict: dict) -> dict:
+    features, share, count = {}, 0.0, 0
+    threshold_share = 0.5
+    for metric in report_dict.get("metrics", []):
+        config = metric.get("config", {})
+        kind = config.get("type", "")
+        value = metric.get("value")
+        if kind.endswith("DriftedColumnsCount") and isinstance(value, dict):
+            share = float(value.get("share", 0.0))
+            count = int(value.get("count", 0))
+            threshold_share = float(config.get("drift_share", 0.5))
+        elif kind.endswith("ValueDrift") and isinstance(value, int | float):
+            method = str(config.get("method", ""))
+            threshold = float(config.get("threshold", 0.05))
+            if "p_value" in method:
+                drifted, score = value < threshold, 1.0 - float(value)
+            else:
+                drifted, score = value >= threshold, float(value)
+            features[str(config.get("column"))] = {
+                "score": round(score, 6),
+                "value": float(value),
+                "drifted": bool(drifted),
+                "method": method,
+                "threshold": threshold,
+            }
+    return {
+        "features": features,
+        "drift_share": share,
+        "drifted_count": count,
+        "dataset_drift": bool(features) and share >= threshold_share,
+    }
+
+
+def main() -> int:
+    from evidently import Report
+    from evidently.presets import DataDriftPreset
+
+    resp = requests.get(f"{API}/api/run/drift/inputs", headers=HEADERS, timeout=60)
+    if resp.status_code != 200:
+        log(f"cannot get the inputs: {resp.status_code} {resp.text[:300]}")
+        return 1
+    inputs = resp.json()
+    log(
+        f"endpoint {inputs['deployment']} v{inputs['model_version']}: reference {inputs['reference']['name']}, "
+        f"{len(inputs['current'])} inference files"
+    )
+    reference = read_table(download(inputs["reference"]["url"]), inputs["reference"]["filename"])
+    if len(reference) > MAX_REFERENCE_ROWS:
+        reference = reference.sample(MAX_REFERENCE_ROWS, random_state=0)
+    frames = [pd.read_parquet(io.BytesIO(download(url))) for url in inputs["current"]]
+    if not frames:
+        log("no inference data in the window")
+        return 1
+    current = pd.concat(frames, ignore_index=True)
+    columns = comparable_columns(reference, current)
+    if not columns:
+        log("the inference data has no column in common with the training data")
+        return 1
+    reference, current = reference[columns].copy(), current[columns].copy()
+    align_types(reference, current, columns)
+    log(f"comparing {len(columns)} features: {len(reference)} reference rows, {len(current)} current rows")
+
+    snapshot = Report([DataDriftPreset()]).run(current_data=current, reference_data=reference)
+    result = summarize(snapshot.dict())
+    result.update(
+        reference=inputs["reference"]["name"], reference_rows=len(reference), current_rows=len(current)
+    )
+    with tempfile.NamedTemporaryFile(suffix=".html") as html:
+        snapshot.save_html(html.name)
+        html.seek(0)
+        files = {
+            "result": ("result.json", json.dumps(result), "application/json"),
+            "report": ("report.html", html.read(), "text/html"),
+        }
+        resp = requests.post(f"{API}/api/run/drift/result", headers=HEADERS, files=files, timeout=120)
+    if resp.status_code != 200:
+        log(f"cannot save the result: {resp.status_code} {resp.text[:300]}")
+        return 1
+    drifted = [name for name, info in result["features"].items() if info["drifted"]]
+    log(
+        f"drift share {result['drift_share']:.2f}, dataset drift {result['dataset_drift']}, drifted: {drifted or 'none'}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
