@@ -45,6 +45,7 @@ jobs:
           - {name: mlflow, context: images/mlflow, file: images/mlflow/Dockerfile}
           - {name: serving, context: images, file: images/serving/Dockerfile}
           - {name: py311-sklearn, context: images, file: images/py311-sklearn/Dockerfile}
+          - {name: monitor, context: images, file: images/monitor/Dockerfile}
           - {name: terraform-runner, context: ., file: images/terraform-runner/Dockerfile}
     steps:
       - uses: actions/checkout@v7

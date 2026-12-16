@@ -221,7 +221,7 @@ resource "aws_ssm_parameter" "argocd_deploy_key" {
 
 locals {
   repositories = toset([
-    "api", "ui", "mlflow", "agent", "serving", "terraform-runner",
+    "api", "ui", "mlflow", "agent", "serving", "terraform-runner", "monitor",
     "py311-sklearn", "py311-torch-cpu",
     "envs", "envs-cache", # custom environments built by Kaniko, and its layer cache
   ])
