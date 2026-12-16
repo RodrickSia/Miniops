@@ -111,6 +111,9 @@ kube-prometheus-stack:
         folderAnnotation: grafana_folder
         provider:
           foldersFromFilesStructure: true
+    # Grafana lives under /grafana and redirects /metrics there
+    serviceMonitor:
+      path: /grafana/metrics
     additionalDataSources:
       - name: Loki
         type: loki
