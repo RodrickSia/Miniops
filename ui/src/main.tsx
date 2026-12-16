@@ -9,6 +9,12 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { queryClient } from "@/lib/query"
+import { reloadForNewBuild } from "@/lib/stale-build"
+
+// A page from before a deploy cannot load the new build's files: reload into the new build.
+window.addEventListener("vite:preloadError", (event) => {
+  if (reloadForNewBuild()) event.preventDefault()
+})
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
