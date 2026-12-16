@@ -48,3 +48,7 @@ ignore = ["B008", "E501"]  # FastAPI dependencies in defaults; long strings are 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = [
+    "unit: no database or network (tests/unit)",
+    "integration: needs Postgres (tests/integration)",
+]

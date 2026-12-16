@@ -2,7 +2,7 @@
 
 import hashlib
 
-from tests.conftest import make_project, signup
+from tests.integration.conftest import make_project, signup
 
 CSV_V1 = b"age,income,churned\n34,52000.5,0\n51,61000,1\n"
 CSV_V2 = CSV_V1 + b"29,48000,0\n"

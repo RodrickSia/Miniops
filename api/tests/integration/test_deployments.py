@@ -8,7 +8,7 @@ from app.db import session_scope
 from app.models import Run
 from app.scheduler.loop import tick
 from app.security import sha256
-from tests.conftest import make_project, signup
+from tests.integration.conftest import make_project, signup
 
 
 def _model_with_versions(client, headers, mlflow, slug, n=2):

@@ -1,6 +1,6 @@
 """The agent protocol end to end: register, heartbeat, claim, logs, status (spec 3.5)."""
 
-from tests.conftest import make_project, signup
+from tests.integration.conftest import make_project, signup
 
 
 def _register_machine(client, headers, slug, labels=("runner",)):

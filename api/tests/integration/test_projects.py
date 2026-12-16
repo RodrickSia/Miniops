@@ -2,7 +2,7 @@ from sqlalchemy import select
 
 from app.db import session_scope
 from app.models import ProjectSecret
-from tests.conftest import make_project, signup
+from tests.integration.conftest import make_project, signup
 
 
 def test_project_isolation_and_roles(client):

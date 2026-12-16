@@ -8,7 +8,7 @@ from app.backends.base import BackendStatus
 from app.db import session_scope
 from app.models import Environment, Machine, Run
 from app.scheduler.loop import tick
-from tests.conftest import make_project, signup
+from tests.integration.conftest import make_project, signup
 
 
 def _submit(client, headers, slug, name="train", **extra):

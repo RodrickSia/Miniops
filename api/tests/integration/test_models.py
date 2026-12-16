@@ -1,6 +1,6 @@
 """Model registry and the promotion gate (FR-6.4)."""
 
-from tests.conftest import make_project, signup
+from tests.integration.conftest import make_project, signup
 
 
 def test_register_and_gated_promotion(client, mlflow):

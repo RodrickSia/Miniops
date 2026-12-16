@@ -3,7 +3,7 @@
 import json
 
 from app.scheduler.loop import tick
-from tests.conftest import make_project, signup
+from tests.integration.conftest import make_project, signup
 
 
 def test_workspace_tree_and_autosave_conflicts(client):

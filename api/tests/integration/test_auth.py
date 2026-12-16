@@ -1,4 +1,4 @@
-from tests.conftest import make_project, signup
+from tests.integration.conftest import make_project, signup
 
 
 def test_first_user_is_org_admin_and_second_is_not(client):
