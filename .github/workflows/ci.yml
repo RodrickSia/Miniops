@@ -27,6 +27,7 @@ jobs:
       cli: ${{ steps.filter.outputs.cli }}
       ui: ${{ steps.filter.outputs.ui }}
       deploy: ${{ steps.filter.outputs.deploy }}
+      scripts: ${{ steps.filter.outputs.scripts }}
       terraform: ${{ steps.filter.outputs.terraform }}
       images: ${{ steps.filter.outputs.images }}
     steps:
@@ -39,7 +40,8 @@ jobs:
             agent: [agent/**]
             cli: [cli/**]
             ui: [ui/**]
-            deploy: [deploy/helm/**, deploy/argocd/**, deploy/values/**]
+            deploy: [deploy/helm/**, deploy/argocd/**, deploy/values/**, monitoring/**]
+            scripts: [images/**]
             terraform: [infra/terraform/**]
             images: [api/**, ui/**, agent/**, images/**, infra/terraform/modules/compute-node/**]
 
@@ -69,6 +71,24 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check app tests
       - run: uv run ruff format --check app tests
+      - run: uv run pytest -q
+
+  # Scripts baked into the images: the serving wrapper, mb-run and the Evidently drift job
+  scripts:
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: images
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2 # setup-uv publishes no major-version tag
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
       - run: uv run pytest -q
 
   agent:
@@ -137,6 +157,13 @@ jobs:
             helm template minibricks deploy/helm/minibricks -n minibricks -f deploy/values/$env/values.yaml \
               --set publicUrl=http://example.com > /dev/null
           done
+      - name: Lint and render the monitoring chart
+        run: |
+          helm dependency build monitoring
+          for env in dev prod; do
+            helm lint monitoring -f deploy/values/$env/monitoring.yaml
+            helm template mon monitoring -n monitoring -f deploy/values/$env/monitoring.yaml > /dev/null
+          done
       - name: Render the app of apps
         run: |
           helm lint deploy/argocd/apps
@@ -181,6 +208,7 @@ jobs:
           - {name: ui, context: ui, file: ui/Dockerfile}
           - {name: agent, context: agent, file: agent/Dockerfile}
           - {name: mlflow, context: images/mlflow, file: images/mlflow/Dockerfile}
+          - {name: monitor, context: images, file: images/monitor/Dockerfile}
           - {name: terraform-runner, context: ., file: images/terraform-runner/Dockerfile}
     steps:
       - uses: actions/checkout@v7
