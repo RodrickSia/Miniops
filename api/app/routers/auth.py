@@ -149,6 +149,19 @@ def verify(request: Request, response: Response, db: Session = Depends(get_db)):
     raise HTTPException(401, "Sign in to continue.")
 
 
+@router.get("/auth/verify-admin", include_in_schema=False)
+def verify_admin(request: Request, response: Response, db: Session = Depends(get_db)):
+    """ForwardAuth for operator tools (Grafana): org admins only. Grafana trusts X-MB-User (auth proxy)."""
+    user = user_from_token(db, extract_token(request))
+    if user is not None and user.is_org_admin:
+        response.headers["X-MB-User"] = user.username
+        return {"ok": True}
+    forwarded_uri = request.headers.get("x-forwarded-uri")
+    if user is None and forwarded_uri and "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse(_sign_in_url(request, forwarded_uri), status_code=302)
+    raise HTTPException(403 if user is not None else 401, "Only organization admins can open Grafana.")
+
+
 _FORWARDED_HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$")
 
 

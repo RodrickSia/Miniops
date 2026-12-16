@@ -28,6 +28,8 @@ dev = [
     "pytest>=8.3",
     "ruff>=0.7",
     "moto[s3]>=5.0",
+    "pandas>=2.2",  # tests build Parquet inference batches
+    "pyarrow>=18",
 ]
 
 [build-system]
@@ -47,8 +49,8 @@ ignore = ["B008", "E501"]  # FastAPI dependencies in defaults; long strings are 
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-filterwarnings = ["ignore::DeprecationWarning"]
 markers = [
     "unit: no database or network (tests/unit)",
     "integration: needs Postgres (tests/integration)",
 ]
+filterwarnings = ["ignore::DeprecationWarning"]

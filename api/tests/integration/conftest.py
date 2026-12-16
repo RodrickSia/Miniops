@@ -101,6 +101,7 @@ class FakeBackend:
         self.cancelled: list[str] = []
         self.deployments: dict[str, tuple] = {}
         self.deployment_phase: dict[str, str] = {}
+        self.alerting: dict[str, tuple] = {}
 
     def ensure_project(self, slug):
         return f"proj-{slug}"
@@ -137,6 +138,12 @@ class FakeBackend:
 
     def list_project_namespaces(self):
         return []
+
+    def apply_alerting(self, slug, prometheus_rule, alertmanager_config, secret):
+        self.alerting[slug] = (prometheus_rule, alertmanager_config, secret)
+
+    def delete_alerting(self, slug):
+        self.alerting.pop(slug, None)
 
     def delete_project(self, ns):
         pass
@@ -278,3 +285,43 @@ def mlflow():
     fake = FakeMlflow()
     set_mlflow(fake)
     return fake
+
+
+class FakeTelemetry:
+    """Records every PromQL and LogQL query and answers with canned data."""
+
+    metrics_enabled = True
+    logs_enabled = True
+
+    def __init__(self):
+        self.queries: list[str] = []
+        self.instant: dict[str, list] = {}  # substring -> [Series]
+        self.lines: list[dict] = []
+
+    def _match(self, promql):
+        for needle, rows in self.instant.items():
+            if needle in promql:
+                return rows
+        return []
+
+    def query(self, promql):
+        self.queries.append(promql)
+        return self._match(promql)
+
+    def query_range(self, promql, seconds, step=None):
+        self.queries.append(promql)
+        return self._match(promql)
+
+    def logs(self, logql, seconds, limit):
+        self.queries.append(logql)
+        return self.lines[:limit]
+
+
+@pytest.fixture
+def telemetry():
+    from app.services.telemetry import set_telemetry
+
+    fake = FakeTelemetry()
+    set_telemetry(fake)
+    yield fake
+    set_telemetry(None)
