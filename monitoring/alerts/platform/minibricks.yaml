@@ -11,11 +11,23 @@ groups:
         annotations:
           summary: No MiniBricks API replica answers scrapes.
       - alert: MiniBricksApiReplicasUnavailable
-        expr: kube_deployment_status_replicas_available{namespace="minibricks", deployment="minibricks-api"} < kube_deployment_spec_replicas{namespace="minibricks", deployment="minibricks-api"}
+        # a Deployment, or a Rollout when canary releases are on
+        expr: |
+          (kube_deployment_status_replicas_available{namespace="minibricks", deployment="minibricks-api"}
+            < kube_deployment_spec_replicas{namespace="minibricks", deployment="minibricks-api"})
+          or
+          (rollout_info_replicas_available{namespace="minibricks", name="minibricks-api"}
+            < rollout_info_replicas_desired{namespace="minibricks", name="minibricks-api"})
         for: 10m
         labels: {severity: warning}
         annotations:
           summary: "{{ $value }} API replicas available, fewer than wanted (readiness checks the database)."
+      - alert: MiniBricksCanaryAborted
+        expr: max by (namespace, name) (rollout_info{phase="Degraded"}) == 1
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "The canary release of {{ $labels.name }} was aborted; the previous version still serves. See the AnalysisRun for the failed check."
       - alert: MiniBricksApi5xx
         expr: |
           sum(rate(minibricks_http_requests_total{status="5xx"}[5m]))
