@@ -1,0 +1,140 @@
+# MiniBricks: a DevOps guide to the codebase
+
+This guide covers everything except the application code (`api/`, `ui/`, `agent/`, `cli/`):
+how the platform is built, deployed, run and torn down.
+
+## 1. Mental model
+
+```
+Terraform       ──creates──▶  AWS (VPC, EKS, RDS, S3, ECR, IAM) + installs Argo CD
+Argo CD         ──syncs────▶  everything in Kubernetes, from Git (GitOps)
+Helm chart      ──describes▶  how MiniBricks runs on Kubernetes
+GitHub Actions  ──────────▶   builds images and edits Git; it never talks to the cluster
+```
+
+Rule of thumb: **infrastructure changes go through Terraform; app and cluster changes go through
+Git + Argo CD.** Nobody runs `kubectl apply` or `helm upgrade` by hand. Why: Decision Log D17 in
+[SPEC.md](SPEC.md).
+
+## 2. Repository map (ops view)
+
+| Path | What it is | Changed by |
+|---|---|---|
+| `infra/terraform/bootstrap/` | State bucket, GitHub OIDC + CI roles, ECR repos, Argo CD deploy key | Applied once by hand; its state is local and secret |
+| `infra/terraform/modules/network` | VPC, 3 public and 3 private subnets in 3 AZs, 1 NAT gateway | Terraform |
+| `infra/terraform/modules/eks` | EKS cluster, managed node group (Spot in dev), add-ons, KMS, access entries | Terraform |
+| `infra/terraform/modules/data` | RDS Postgres, S3 buckets (artifacts, data, machines) | Terraform |
+| `infra/terraform/modules/platform` | Pod Identity roles, LB controller, NLB, Argo CD, bootstrap Secrets, root app | Terraform |
+| `infra/terraform/modules/compute-node` | A user's BYO EC2 machine | Run by the API inside a Kubernetes Job |
+| `infra/terraform/envs/{dev,prod}` | Combine the modules; committed `terraform.tfvars` | Terraform (local or CI) |
+| `deploy/argocd/` | Root "app of apps" and child Applications (traefik, minibricks) | Git |
+| `deploy/helm/minibricks/` | Platform chart: API, UI, MLflow, ingress routes, image pre-puller | Git |
+| `deploy/values/{dev,prod}/` | Per-environment values; `image.tag` selects the build that runs | Git (CI bumps dev) |
+| `images/` | ML environments + runtime entrypoints (`mb-run`, `mb-serve`, `mb-notebook`) | Git + image builds |
+| `.github/workflows/` | `ci.yml`, `release.yml`, `terraform.yml` | Git |
+| `deploy/kind/`, `docker-compose.yml` | Local clusters for testing | Local only |
+| `templates/ml-project/` | Sample ML repo for end users (its own CI) | Git |
+
+## 3. Reading order
+
+1. [SPEC.md](SPEC.md): the Decision Log (D1–D22) explains every major choice.
+2. [README.md](../README.md): setup, the 4 AWS steps, teardown, cost.
+3. `infra/terraform/envs/dev/main.tf`, then each module it calls.
+4. `deploy/argocd/root-app.yaml`, then `deploy/argocd/apps/templates/`.
+5. `deploy/helm/minibricks/templates/` together with `deploy/values/dev/values.yaml`.
+6. `.github/workflows/release.yml`: how a commit becomes a running build.
+
+## 4. Key concepts
+
+**Terraform**
+- **State:** state lives in S3 (`minibricks-tfstate-<account>`) with native S3 locking. If an apply
+  is interrupted, check for a stale lock (`terraform force-unlock <id>`) and for resources AWS
+  created that state doesn't know about. Bring those in with `import` blocks rather than destroying
+  them.
+- **Access control:** EKS admins come only from `cluster_admin_arns` / `cluster_viewer_arns` in
+  tfvars. A postcondition fails the plan if the caller is in neither list, so everyone who applies
+  (people and the CI apply role) must be listed.
+
+**Cluster**
+- **Spot nodes:** dev uses `node_capacity_type = "SPOT"` with 7 instance types, so AWS has more
+  capacity pools to fill the nodes from. The node group replaces reclaimed nodes, but there is no
+  node autoscaler (no Cluster Autoscaler or Karpenter): the size is fixed at 3 (max 5).
+- **Pod Identity:** pods get AWS access without keys. The runner role is limited by a session tag
+  to `s3://<data bucket>/<their namespace>/*`.
+- **Project isolation:** each project gets namespace `proj-<slug>` with a ResourceQuota, a
+  LimitRange and deny-by-default NetworkPolicies (only platform namespaces may reach in).
+
+**Traffic and delivery**
+- **Ingress:** NLB → Traefik → routes in `ingressroute.yaml`. `/mlflow` is protected by
+  ForwardAuth: Traefik asks the API's `/api/auth/verify` before letting a request in.
+- **GitOps:** `release.yml` pushes images tagged with the commit SHA, then commits that tag into
+  `deploy/values/dev/values.yaml`; Argo CD syncs it. Rollback = `git revert`.
+
+## 5. Day-to-day operations
+
+AWS CLI: always use `--profile minibricks` (never the root account).
+
+```bash
+# cluster access
+aws eks update-kubeconfig --name minibricks-dev --region us-east-1 --profile minibricks
+kubectl get nodes -L eks.amazonaws.com/capacityType,topology.kubernetes.io/zone
+
+# GitOps health
+kubectl -n argocd get applications            # all should be Synced / Healthy
+kubectl -n argocd annotate application minibricks-root argocd.argoproj.io/refresh=hard --overwrite
+
+# platform
+kubectl -n minibricks get pods
+kubectl -n minibricks logs deploy/minibricks-api --tail=100
+
+# a project's workloads (jobs, notebooks, endpoints)
+kubectl -n proj-<slug> get jobs,pods,deploy
+kubectl get events -n proj-<slug> --sort-by=.lastTimestamp
+
+# infrastructure changes
+cd infra/terraform/envs/dev && terraform plan     # review before any apply
+```
+
+### Deploying a new build by hand (while `release.yml` is switched off)
+
+1. `make push REGISTRY=<account>.dkr.ecr.us-east-1.amazonaws.com/minibricks TAG=<sha12>`
+2. Set `image.tag` in `deploy/values/dev/values.yaml` to that tag; commit and push.
+3. Argo CD rolls it out; check that `kubectl -n minibricks get pods` shows the new tag.
+
+### Turning on full CI/CD
+
+Set the repository variables `AWS_RELEASE_ROLE_ARN`, `AWS_PLAN_ROLE_ARN`, `AWS_APPLY_ROLE_ARN` and
+`TF_STATE_BUCKET` (the role ARNs are outputs of `bootstrap/`).
+
+## 6. Troubleshooting cheatsheet
+
+| Symptom | Likely cause | Look at |
+|---|---|---|
+| `BackoffLimitExceeded` on a run | The job's container kept failing | Run logs in the UI, or `kubectl -n proj-<slug> get events` |
+| Argo CD app OutOfSync / Degraded | Bad chart values or schema | `kubectl -n argocd describe application <name>` |
+| Pods stuck Pending | Nodes full (no node autoscaler) or quota reached | `kubectl describe pod`, `kubectl describe resourcequota -n proj-<slug>` |
+| `Failed to fetch dynamically imported module` | Browser tab on an old UI build after a deploy | Hard reload (the UI now also reloads itself) |
+| Kubernetes "forbidden" right after an access change | Access entries take a short time to apply | Wait and retry |
+| Terraform "state lock" | An interrupted apply | `terraform force-unlock <id>` |
+
+## 7. Cost and teardown
+
+- **Daily cost:** about $7.50–8.50 a day with Spot (EKS control plane $2.40, NAT, NLB, RDS, public
+  IPs, EBS, Spot nodes).
+- **Teardown:** delete the project namespaces first (they hold load-balancer and volume resources),
+  then run `terraform destroy` in `envs/dev`. The bootstrap stack stays unless removed on purpose.
+- **Root account:** set a budget alert and MFA on root, and don't use root day to day.
+
+## 8. Secrets: where they live
+
+- **Argo CD deploy key:** SSM `/minibricks/argocd/repo-ssh-key`, and in
+  `bootstrap/terraform.tfstate`, which is local, chmod 600 and never committed.
+- **App secrets** (DB URL, JWT, Fernet key): Kubernetes Secrets written by Terraform; EKS encrypts
+  them with KMS.
+- **Your AWS keys:** `~/.aws/credentials`, profile `minibricks`.
+- **CI:** no stored AWS keys; GitHub OIDC assumes the CI roles.
+
+## 9. Monitoring
+
+Prometheus, Grafana, Alertmanager and Loki are being added; this section will describe them once
+they are deployed.
