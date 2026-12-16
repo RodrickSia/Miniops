@@ -41,7 +41,7 @@ jobs:
             cli: [cli/**]
             ui: [ui/**]
             deploy: [deploy/helm/**, deploy/argocd/**, deploy/values/**, monitoring/**]
-            scripts: [images/**]
+            scripts: [images/**, tests/e2e/**]
             terraform: [infra/terraform/**]
             images: [api/**, ui/**, agent/**, images/**, infra/terraform/modules/compute-node/**]
 
@@ -90,6 +90,13 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q
+      - name: Lint the end-to-end suite (it runs by hand, see e2e.yml)
+        working-directory: tests/e2e
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest -q  # without MB_E2E_URL every test is skipped: this only checks it imports
 
   agent:
     needs: changes

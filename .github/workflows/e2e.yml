@@ -1,0 +1,37 @@
+# End-to-end tests against a running MiniBricks (tests/e2e). Started by hand: they create two throwaway
+# users and a project on the target, run real jobs and an endpoint for about half an hour, and delete the
+# project at the end.
+name: e2e
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: MiniBricks URL, e.g. the dev load balancer
+        required: true
+      only:
+        description: Optional pytest -k expression
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: tests/e2e
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2 # setup-uv publishes no major-version tag
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Run against ${{ inputs.url }}
+        env:
+          MB_E2E_URL: ${{ inputs.url }}
+          ONLY: ${{ inputs.only }}
+        run: uv run pytest -v --durations=0 ${ONLY:+-k "$ONLY"}
