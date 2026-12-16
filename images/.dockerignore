@@ -1,0 +1,8 @@
+# Build context for every image is images/: keep the test environment out of it
+.venv
+.pytest_cache
+.ruff_cache
+tests
+**/__pycache__
+uv.lock
+pyproject.toml

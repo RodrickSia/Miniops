@@ -10,11 +10,15 @@ known here.
 
 import hashlib
 import hmac
+import io
 import json
 import logging
+import math
 import os
+import random
 import threading
 import time
+import urllib.request
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -26,7 +30,9 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
 log = logging.getLogger("mb_serving")
-logging.basicConfig(level=os.environ.get("MB_LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
+logging.basicConfig(
+    level=os.environ.get("MB_LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s"
+)
 
 ROOT = os.environ.get("MB_ROOT_PATH", "").rstrip("/")
 MODEL_URI = os.environ.get("MB_MODEL_URI", "")
@@ -42,6 +48,194 @@ LATENCY = Histogram(
 )
 ROWS = Counter("mb_serving_rows_total", "Rows scored")
 LOADED = Gauge("mb_serving_model_loaded", "1 once the model is loaded")
+PREDICTED = Counter("mb_serving_predictions_total", "Predictions by class (classifiers)", ["value"])
+LOGGED = Counter(
+    "mb_serving_inference_logged_rows_total", "Rows of inference data sent for logging", ["outcome"]
+)
+
+MAX_CLASSES = 20
+BUCKET_SAMPLE = 200
+
+
+class PredictionStats:
+    """Prediction distribution for the monitoring page (FR-9.1). Classifiers count each class (at most
+    MAX_CLASSES, then "other"). Regressors get a histogram whose buckets are the deciles of the first
+    BUCKET_SAMPLE predictions, since a model's output range is not known in advance."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.kind: str | None = None
+        self.classes: set[str] = set()
+        self.pending: list[float] = []
+        self.histogram: Histogram | None = None
+
+    @staticmethod
+    def _is_class(value) -> bool:
+        if isinstance(value, bool | str | np.bool_):
+            return True
+        if isinstance(value, int | np.integer):
+            return True
+        return isinstance(value, float | np.floating) and float(value).is_integer() and abs(value) < 1000
+
+    def observe(self, values: list) -> None:
+        values = [v for v in values if not isinstance(v, list | dict | tuple)]
+        if not values:
+            return
+        with self.lock:
+            if self.kind is None:
+                self.kind = "class" if all(self._is_class(v) for v in values) else "value"
+            if self.kind == "class":
+                for v in values:
+                    label = str(v.item() if hasattr(v, "item") else v)
+                    if label not in self.classes and len(self.classes) >= MAX_CLASSES:
+                        label = "other"
+                    else:
+                        self.classes.add(label)
+                    PREDICTED.labels(label).inc()
+                return
+            numbers = [
+                float(v) for v in values if isinstance(v, int | float | np.number) and math.isfinite(float(v))
+            ]
+            if self.histogram is None:
+                self.pending.extend(numbers)
+                if len(self.pending) < BUCKET_SAMPLE:
+                    return
+                self.histogram = Histogram(
+                    "mb_serving_prediction_value",
+                    "Predicted values (regressors)",
+                    buckets=deciles(self.pending),
+                )
+                numbers, self.pending = self.pending, []
+            for n in numbers:
+                self.histogram.observe(n)
+
+
+def deciles(values: list[float]) -> list[float]:
+    ordered = sorted(values)
+    cuts = {float(f"{ordered[min(len(ordered) - 1, int(len(ordered) * q / 10))]:.4g}") for q in range(1, 10)}
+    return sorted(cuts) or [0.0]
+
+
+def mask(value) -> str | None:
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    return "pii:" + hashlib.sha256(str(value).encode()).hexdigest()[:16]
+
+
+class InferenceLogger:
+    """Samples requests and their predictions and sends them to the platform as Parquet (FR-9.2).
+
+    Columns listed in MB_PII_FIELDS are replaced by a SHA-256 prefix before anything leaves the
+    pod: equal values stay equal (so drift still sees their distribution), but the value itself is gone.
+    """
+
+    def __init__(self) -> None:
+        self.url = os.environ.get("MB_API_URL", "").rstrip("/") + "/api/serving/inference"
+        self.token = os.environ.get("MB_TOKEN", "")
+        self.rate = float(os.environ.get("MB_LOG_SAMPLE_RATE", "1") or 0)
+        try:
+            self.pii = set(json.loads(os.environ.get("MB_PII_FIELDS") or "[]"))
+        except ValueError:
+            self.pii = set()
+        self.flush_seconds = float(os.environ.get("MB_LOG_FLUSH_SECONDS", "30"))
+        self.max_rows = int(os.environ.get("MB_LOG_MAX_ROWS", "1000"))
+        self.enabled = bool(os.environ.get("MB_API_URL") and self.token and self.rate > 0)
+        self.lock = threading.Lock()
+        self.frames: list[pd.DataFrame] = []
+        self.rows = 0
+        self.stop = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self.enabled and self.thread is None:
+            self.thread = threading.Thread(target=self._loop, name="inference-log", daemon=True)
+            self.thread.start()
+
+    def record(self, data, prediction) -> None:
+        if not self.enabled or random.random() >= self.rate:
+            return
+        frame = to_frame(data).head(self.max_rows).copy()
+        for column in self.pii & set(map(str, frame.columns)):
+            frame[column] = frame[column].map(mask)
+        add_predictions(frame, prediction)
+        frame["_ts"] = time.time()
+        frame["_model_version"] = MODEL_VERSION
+        with self.lock:
+            self.frames.append(frame)
+            self.rows += len(frame)
+            full = self.rows >= self.max_rows
+        if full:
+            threading.Thread(target=self.flush, daemon=True).start()
+
+    def _loop(self) -> None:
+        while not self.stop.wait(self.flush_seconds):
+            self.flush()
+
+    def flush(self) -> None:
+        with self.lock:
+            frames, self.frames, self.rows = self.frames, [], 0
+        if not frames:
+            return
+        batch = pd.concat(frames, ignore_index=True)
+        batch.columns = [str(c) for c in batch.columns]
+        for column in batch.columns:  # mixed object columns cannot be written as Parquet
+            if batch[column].dtype == object:
+                batch[column] = batch[column].map(
+                    lambda v: v if v is None or isinstance(v, str) else json.dumps(v, default=str)
+                )
+        buffer = io.BytesIO()
+        batch.to_parquet(buffer, index=False)
+        request = urllib.request.Request(
+            self.url,
+            data=buffer.getvalue(),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/octet-stream",
+                "X-MB-Rows": str(len(batch)),
+                "X-MB-Model-Version": MODEL_VERSION or "?",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as resp:
+                resp.read()
+            LOGGED.labels("sent").inc(len(batch))
+        except Exception as exc:  # noqa: BLE001
+            LOGGED.labels("failed").inc(len(batch))
+            log.warning("could not send %d logged rows: %s", len(batch), exc)
+
+    def close(self) -> None:
+        self.stop.set()
+        self.flush()
+
+
+def to_frame(data) -> pd.DataFrame:
+    if isinstance(data, pd.DataFrame):
+        return data
+    array = np.asarray(data)
+    if array.ndim == 1:
+        array = array.reshape(1, -1) if array.dtype != object else array.reshape(-1, 1)
+    if array.ndim != 2:
+        array = array.reshape(array.shape[0], -1)
+    return pd.DataFrame(array, columns=[f"f{i}" for i in range(array.shape[1])])
+
+
+def add_predictions(frame: pd.DataFrame, prediction) -> None:
+    if isinstance(prediction, pd.DataFrame):
+        for column in prediction.columns:
+            values = prediction[column].tolist()
+            if len(values) == len(frame):
+                frame[f"_prediction_{column}"] = values
+        return
+    values = prediction.tolist() if isinstance(prediction, pd.Series | np.ndarray) else prediction
+    if isinstance(values, list) and len(values) == len(frame):
+        frame["_prediction"] = [json.dumps(v) if isinstance(v, list | dict) else v for v in values]
+    else:
+        frame["_prediction"] = json.dumps(values, default=str)
+
+
+stats = PredictionStats()
+inference_log = InferenceLogger()
 
 MODEL_DIR = os.environ.get("MB_MODEL_DIR", "/tmp/mb-model")
 
@@ -78,7 +272,9 @@ def load_model() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     threading.Thread(target=load_model, daemon=True).start()
+    inference_log.start()
     yield
+    inference_log.close()
 
 
 def check_key(request: Request) -> None:
@@ -146,7 +342,14 @@ async def predict(request: Request):
     LATENCY.observe(time.perf_counter() - started)
     REQUESTS.labels("ok").inc()
     ROWS.inc(len(data))
-    return {"predictions": to_json(prediction), "model": MODEL_NAME, "version": MODEL_VERSION}
+    output = to_json(prediction)
+    try:
+        if isinstance(output, list):
+            stats.observe(output if not (output and isinstance(output[0], dict)) else [])
+        inference_log.record(data, prediction)
+    except Exception:
+        log.exception("could not record the prediction for monitoring")
+    return {"predictions": output, "model": MODEL_NAME, "version": MODEL_VERSION}
 
 
 @router.get("/")
