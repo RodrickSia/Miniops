@@ -77,7 +77,7 @@ ingress:
 # Pulls the base environment images onto every node ahead of time, so serverless runs start quickly.
 prePuller:
   enabled: true
-  images: [py311-sklearn, py311-torch-cpu, monitor]
+  images: [py311-sklearn, py311-torch-cpu]
 
 nodeSelector: {}
 tolerations: []
