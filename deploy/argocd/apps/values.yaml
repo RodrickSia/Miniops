@@ -8,6 +8,9 @@ targetRevision: main
 imageRegistry: minibricks
 publicUrl: http://localhost:8080
 
+monitoring:
+  enabled: true  # monitoring/ chart, and the API's monitoring settings
+
 traefik:
   chartVersion: 43.3.0
   replicas: 2

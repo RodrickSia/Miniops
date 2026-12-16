@@ -1,0 +1,29 @@
+# Monitoring for prod: two Prometheus replicas and a three-member Alertmanager cluster (spec section 2),
+# spread over zones, with longer retention.
+kube-prometheus-stack:
+  prometheus:
+    prometheusSpec:
+      replicas: 2
+      retention: 15d
+      retentionSize: 40GB
+      storageSpec:
+        volumeClaimTemplate:
+          spec:
+            resources:
+              requests: {storage: 50Gi}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+  alertmanager:
+    alertmanagerSpec:
+      replicas: 3
+loki:
+  loki:
+    limits_config:
+      retention_period: 336h
+  singleBinary:
+    persistence:
+      size: 30Gi

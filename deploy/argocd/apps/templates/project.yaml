@@ -12,6 +12,9 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: minibricks}
     - {server: https://kubernetes.default.svc, namespace: traefik}
     - {server: https://kubernetes.default.svc, namespace: argocd}
+    - {server: https://kubernetes.default.svc, namespace: monitoring}
+    # kube-prometheus-stack adds a Service there to scrape CoreDNS and the kubelets
+    - {server: https://kubernetes.default.svc, namespace: kube-system}
   # The charts install CRDs (Traefik) and cluster-wide RBAC (the scheduler manages project namespaces).
   clusterResourceWhitelist:
     - {group: "*", kind: "*"}

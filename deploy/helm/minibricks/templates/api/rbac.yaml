@@ -46,6 +46,10 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies, ingresses]
     verbs: [get, list, watch, create, update, patch, delete]
+  # project alert rules (FR-9.4)
+  - apiGroups: [monitoring.coreos.com]
+    resources: [prometheusrules, alertmanagerconfigs]
+    verbs: [get, list, watch, create, update, patch, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

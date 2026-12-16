@@ -1,0 +1,33 @@
+{{- if .Values.monitoring.enabled }}
+# Prometheus, Alertmanager, Grafana, Loki and Alloy plus MiniBricks' scrape targets, alerts and dashboards
+# (monitoring/ in this repository). Before the platform, so the API's PrometheusRule CRDs exist.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: minibricks
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: monitoring
+    helm:
+      valueFiles:
+        - ../deploy/values/{{ .Values.environment }}/monitoring.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions:
+      - CreateNamespace=true
+      # The Prometheus Operator CRDs are too large for client-side apply's last-applied annotation.
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff: {duration: 15s, factor: 2, maxDuration: 5m}
+{{- end }}

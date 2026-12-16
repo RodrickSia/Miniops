@@ -68,6 +68,12 @@ spec:
             - {name: MB_COOKIE_SECURE, value: {{ .Values.api.cookieSecure | quote }}}
             - {name: MB_KANIKO_SERVICE_ACCOUNT, value: {{ .Values.serviceAccounts.kaniko | quote }}}
             - {name: MB_TERRAFORM_SERVICE_ACCOUNT, value: {{ .Values.serviceAccounts.terraformRunner | quote }}}
+            {{- if .Values.monitoring.enabled }}
+            - {name: MB_PROMETHEUS_URL, value: {{ .Values.monitoring.prometheusUrl | quote }}}
+            - {name: MB_LOKI_URL, value: {{ .Values.monitoring.lokiUrl | quote }}}
+            - {name: MB_MONITORING_NAMESPACE, value: {{ .Values.monitoring.namespace | quote }}}
+            - {name: MB_ALERT_CRDS_ENABLED, value: "true"}
+            {{- end }}
             {{- range $key, $value := .Values.api.env }}
             - {name: {{ $key }}, value: {{ $value | quote }}}
             {{- end }}

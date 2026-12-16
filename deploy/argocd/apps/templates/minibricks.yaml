@@ -21,6 +21,8 @@ spec:
         publicUrl: {{ .Values.publicUrl }}
         image:
           registry: {{ .Values.imageRegistry }}
+        monitoring:
+          enabled: {{ .Values.monitoring.enabled }}
   destination:
     server: https://kubernetes.default.svc
     # Terraform creates the namespace together with its Secret and ConfigMap.

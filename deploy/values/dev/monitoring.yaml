@@ -1,0 +1,18 @@
+# Monitoring for dev: one Prometheus and one Alertmanager, a week of metrics and logs on EBS (gp3).
+kube-prometheus-stack:
+  prometheus:
+    prometheusSpec:
+      replicas: 1
+      retention: 7d
+      storageSpec:
+        volumeClaimTemplate:
+          spec:
+            resources:
+              requests: {storage: 20Gi}
+  alertmanager:
+    alertmanagerSpec:
+      replicas: 1
+loki:
+  singleBinary:
+    persistence:
+      size: 10Gi

@@ -30,6 +30,14 @@ serviceAccounts:
   kaniko: kaniko
   terraformRunner: terraform-runner
 
+# Monitoring stack (monitoring/ chart). The API reads Prometheus and Loki for the project monitoring page
+# and writes project alert rules as PrometheusRule and AlertmanagerConfig objects.
+monitoring:
+  enabled: false
+  prometheusUrl: http://kps-prometheus.monitoring.svc.cluster.local:9090
+  lokiUrl: http://loki.monitoring.svc.cluster.local:3100
+  namespace: monitoring
+
 api:
   replicas: 2
   # Any other MB_* setting (see api/app/config.py), e.g. MB_ALLOW_SIGNUP: "false".
@@ -69,7 +77,7 @@ ingress:
 # Pulls the base environment images onto every node ahead of time, so serverless runs start quickly.
 prePuller:
   enabled: true
-  images: [py311-sklearn, py311-torch-cpu]
+  images: [py311-sklearn, py311-torch-cpu, monitor]
 
 nodeSelector: {}
 tolerations: []
