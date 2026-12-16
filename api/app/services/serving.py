@@ -1,9 +1,10 @@
 """Model serving (FR-8): MLflow pyfunc containers on serverless Deployments or on BYO `serving` machines."""
 
+import json
 import logging
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.backends.base import RunPayload
 from app.config import SIZE_TIERS, get_settings
@@ -18,6 +19,7 @@ from app.models.runs import (
     RUNNING,
 )
 from app.models.serving import DEPLOY_DEPLOYING, DEPLOY_FAILED, DEPLOY_PENDING, DEPLOY_READY
+from app.security import create_deployment_token
 from app.services.mlflow_svc import model_full_name
 
 log = logging.getLogger(__name__)
@@ -25,6 +27,17 @@ log = logging.getLogger(__name__)
 
 def root_path(project: Project, dep: Deployment) -> str:
     return f"/serving/{project.slug}/{dep.name}"
+
+
+def monitoring_env(dep: Deployment) -> dict[str, str]:
+    """Inference logging options (FR-9.2). Read on every rollout, so a change applies with the next one."""
+    from app.models import DeploymentMonitoring
+
+    session = object_session(dep)
+    opts = session.get(DeploymentMonitoring, dep.id) if session is not None else None
+    rate = 1.0 if opts is None else opts.sample_rate
+    pii = [] if opts is None else list(opts.pii_fields or [])
+    return {"MB_LOG_SAMPLE_RATE": str(rate), "MB_PII_FIELDS": json.dumps(pii)}
 
 
 def serving_env(project: Project, dep: Deployment, serverless: bool) -> dict[str, str]:
@@ -38,6 +51,8 @@ def serving_env(project: Project, dep: Deployment, serverless: bool) -> dict[str
         "MB_ROOT_PATH": root_path(project, dep),
         "MB_API_KEY_SHA256": dep.api_key_hash,
         "MB_REVISION": str(dep.current_revision),
+        "MB_API_URL": s.internal_url if serverless else s.machine_base_url,
+        **monitoring_env(dep),
     }
     if serverless:
         env["MLFLOW_TRACKING_URI"] = s.runner_mlflow_uri
@@ -49,12 +64,10 @@ def serving_env(project: Project, dep: Deployment, serverless: bool) -> dict[str
 def serverless_payload(project: Project, dep: Deployment) -> RunPayload:
     s = get_settings()
     tier = SIZE_TIERS.get(dep.size, SIZE_TIERS["small"])
-    secret_env: dict[str, str] = {}
+    secret_env: dict[str, str] = {"MB_TOKEN": create_deployment_token(dep.id, project.id)}
     if s.runner_s3_access_key_id:
-        secret_env = {
-            "AWS_ACCESS_KEY_ID": s.runner_s3_access_key_id,
-            "AWS_SECRET_ACCESS_KEY": s.runner_s3_secret_access_key,
-        }
+        secret_env["AWS_ACCESS_KEY_ID"] = s.runner_s3_access_key_id
+        secret_env["AWS_SECRET_ACCESS_KEY"] = s.runner_s3_secret_access_key
     return RunPayload(
         run_id=str(dep.id),
         kind=KIND_SERVING,

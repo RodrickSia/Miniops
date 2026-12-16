@@ -47,8 +47,9 @@ class Storage:
         extra = {"ContentType": content_type} if content_type else None
         self.client.upload_fileobj(fileobj, bucket, key, ExtraArgs=extra)
 
-    def put_bytes(self, bucket: str, key: str, data: bytes) -> None:
-        self.client.put_object(Bucket=bucket, Key=key, Body=data)
+    def put_bytes(self, bucket: str, key: str, data: bytes, content_type: str | None = None) -> None:
+        extra = {"ContentType": content_type} if content_type else {}
+        self.client.put_object(Bucket=bucket, Key=key, Body=data, **extra)
 
     def exists(self, bucket: str, key: str) -> bool:
         try:
@@ -65,10 +66,18 @@ class Storage:
         return self.client.get_object(Bucket=bucket, Key=key)["Body"].read()
 
     def presign_get(
-        self, bucket: str, key: str, expires: int = 86_400, filename: str | None = None, public: bool = False
+        self,
+        bucket: str,
+        key: str,
+        expires: int = 86_400,
+        filename: str | None = None,
+        public: bool = False,
+        content_type: str | None = None,
     ) -> str:
         """A time-limited download URL. public=True for URLs opened by browsers rather than runs."""
         params = {"Bucket": bucket, "Key": key}
+        if content_type:
+            params["ResponseContentType"] = content_type
         if filename:
             params["ResponseContentDisposition"] = f'attachment; filename="{filename}"'
         client = self.public_client if public else self.client

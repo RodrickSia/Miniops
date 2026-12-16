@@ -29,6 +29,7 @@ from app.models.runs import (
 from app.models.serving import DEPLOY_DEPLOYING, DEPLOY_FAILED, DEPLOY_PENDING, DEPLOY_READY
 from app.scheduler.leader import make_elector
 from app.scheduler.queue import lock_queued_serverless, mark_offline_machines, quota_block_reason
+from app.services import drift, platform_metrics
 from app.services.lifecycle import on_run_finished, secret_values, store_logs
 from app.services.runctx import build_payload
 
@@ -71,6 +72,7 @@ class SchedulerService:
                 log.info("scheduler leadership %s", "acquired" if leader else "lost")
             self.is_leader = leader
             LEADER.set(1 if leader else 0)
+            platform_metrics.set_leader(leader)
             if leader:
                 try:
                     now = time.monotonic()
@@ -82,6 +84,9 @@ class SchedulerService:
                 except Exception:
                     log.exception("scheduler tick failed")
             self._stop.wait(self.settings.scheduler_interval_seconds)
+
+
+_last_drift = {"at": 0.0}
 
 
 def tick(slow: bool = True) -> None:
@@ -100,6 +105,11 @@ def tick(slow: bool = True) -> None:
         with session_scope() as db:
             expire_stuck_machines(db)
             update_queue_metrics(db)
+            platform_metrics.refresh(db)
+        if time.monotonic() - _last_drift["at"] > 60:
+            _last_drift["at"] = time.monotonic()
+            with session_scope() as db:
+                drift.schedule(db)
         if backend is not None:
             with session_scope() as db:
                 gc_namespaces(db, backend)

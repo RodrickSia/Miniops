@@ -16,6 +16,7 @@ from app.config import get_settings
 JWT_ALGORITHM = "HS256"
 TOKEN_USER = "user"
 TOKEN_RUN = "run"
+TOKEN_DEPLOYMENT = "deployment"  # serving pods of an endpoint: inference logging only
 
 # Opaque token prefixes make leaked tokens easy to recognise (and to scan for)
 PREFIX_API_TOKEN = "mbt_"
@@ -67,6 +68,20 @@ def create_run_token(run_id: uuid.UUID, project_id: uuid.UUID) -> str:
         "typ": TOKEN_RUN,
         "iat": now,
         "exp": now + timedelta(hours=settings.run_token_ttl_hours),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=JWT_ALGORITHM)
+
+
+def create_deployment_token(deployment_id: uuid.UUID, project_id: uuid.UUID) -> str:
+    """Injected into an endpoint's pods so they can send sampled inference data (FR-9.2)."""
+    settings = get_settings()
+    now = datetime.now(UTC)
+    payload = {
+        "sub": str(deployment_id),
+        "prj": str(project_id),
+        "typ": TOKEN_DEPLOYMENT,
+        "iat": now,
+        "exp": now + timedelta(days=settings.deployment_token_ttl_days),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=JWT_ALGORITHM)
 

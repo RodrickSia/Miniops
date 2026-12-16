@@ -17,6 +17,7 @@ from app.models import Dataset, DatasetVersion, Machine, Project, ProjectSecret,
 from app.models.runs import (
     COMPUTE_SERVERLESS,
     KIND_BUILD,
+    KIND_DRIFT,
     KIND_JOB,
     KIND_NOTEBOOK,
     KIND_SERVING,
@@ -153,6 +154,9 @@ def build_payload(db: Session, run: Run) -> RunPayload:
                 f"mb-ws-{project.slug}-{str(run.created_by).replace('-', '')[:12]}"
             )
         payload.extra["base_url"] = env["MB_NOTEBOOK_BASE_URL"]
+    elif run.kind == KIND_DRIFT:
+        payload.command = ["mb-drift"]
+        env["MB_DRIFT_DEPLOYMENT"] = spec.get("deployment", "")
     elif run.kind == KIND_SERVING:
         payload.command = ["mb-serve"]
         payload.ports = [8080]
