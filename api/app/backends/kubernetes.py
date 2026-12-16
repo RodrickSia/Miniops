@@ -60,6 +60,7 @@ class KubernetesBackend:
         self.batch = client.BatchV1Api()
         self.apps = client.AppsV1Api()
         self.net = client.NetworkingV1Api()
+        self.custom = client.CustomObjectsApi()
         self._ensured: set[str] = set()
 
     # ------------------------------------------------------------------------------------------
@@ -167,6 +168,12 @@ class KubernetesBackend:
                             "from": [
                                 platform_ns,
                                 {"namespaceSelector": {"matchLabels": {"minibricks.io/ingress": "true"}}},
+                                # Prometheus scrapes the endpoints' /metrics (FR-8.4)
+                                {
+                                    "namespaceSelector": {
+                                        "matchLabels": {"kubernetes.io/metadata.name": s.monitoring_namespace}
+                                    }
+                                },
                             ]
                         }
                     ],
@@ -483,7 +490,12 @@ class KubernetesBackend:
             ns,
             secret,
         )
-        pod_labels = {**labels, "app.kubernetes.io/name": resource}
+        pod_labels = {
+            **labels,
+            "app.kubernetes.io/name": resource,
+            # Prometheus copies this into a model_version label, so each version's traffic can be told apart
+            "minibricks.io/model-version": str(payload.env.get("MB_MODEL_VERSION", "")),
+        }
         annotations = {
             "minibricks.io/revision": str(revision),
             "prometheus.io/scrape": "true",
@@ -651,6 +663,53 @@ class KubernetesBackend:
             except ApiException as exc:
                 if exc.status != 404:
                     raise
+
+    # ------------------------------------------------------------------------------------------
+    # project alert rules (FR-9.4)
+    # ------------------------------------------------------------------------------------------
+
+    _ALERT_OBJECTS = (
+        ("monitoring.coreos.com", "v1", "prometheusrules"),
+        ("monitoring.coreos.com", "v1alpha1", "alertmanagerconfigs"),
+    )
+
+    def apply_alerting(
+        self, slug: str, prometheus_rule: dict, alertmanager_config: dict, secret: dict
+    ) -> None:
+        ns = self.ensure_project(slug)
+        self._create_or_replace(
+            self.core.create_namespaced_secret,
+            self.core.read_namespaced_secret,
+            self.core.replace_namespaced_secret,
+            ns,
+            secret,
+        )
+        for (group, version, plural), body in zip(
+            self._ALERT_OBJECTS, (prometheus_rule, alertmanager_config), strict=True
+        ):
+            name = body["metadata"]["name"]
+            try:
+                self.custom.create_namespaced_custom_object(group, version, ns, plural, body)
+            except ApiException as exc:
+                if exc.status != 409:
+                    raise
+                current = self.custom.get_namespaced_custom_object(group, version, ns, plural, name)
+                body["metadata"]["resourceVersion"] = current["metadata"]["resourceVersion"]
+                self.custom.replace_namespaced_custom_object(group, version, ns, plural, name, body)
+
+    def delete_alerting(self, slug: str) -> None:
+        ns = self.namespace(slug)
+        for group, version, plural in self._ALERT_OBJECTS:
+            try:
+                self.custom.delete_namespaced_custom_object(group, version, ns, plural, "mb-alerts")
+            except ApiException as exc:
+                if exc.status != 404:
+                    raise
+        try:
+            self.core.delete_namespaced_secret("mb-alert-targets", ns)
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
 
     def deployment_upstream(self, slug: str, name: str) -> str:
         return f"http://serve-{name}.{self.namespace(slug)}.svc.cluster.local:{SERVING_PORT}"
