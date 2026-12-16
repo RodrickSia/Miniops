@@ -7,8 +7,13 @@ metadata:
     {{- include "minibricks.labels" . | nindent 4 }}
 spec:
   scaleTargetRef:
+    {{- if .Values.api.canary.enabled }}
+    apiVersion: argoproj.io/v1alpha1
+    kind: Rollout
+    {{- else }}
     apiVersion: apps/v1
     kind: Deployment
+    {{- end }}
     name: {{ include "minibricks.apiService" . }}
   minReplicas: {{ .Values.api.autoscaling.minReplicas }}
   maxReplicas: {{ .Values.api.autoscaling.maxReplicas }}

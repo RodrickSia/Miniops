@@ -1,0 +1,49 @@
+{{- if and .Values.api.canary.enabled .Values.monitoring.enabled }}
+{{- $api := include "minibricks.apiService" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- $a := .Values.api.canary.analysis -}}
+{{- $pods := printf "namespace=\"%s\", pod=~\"%s-{{args.canary-hash}}-.*\"" $ns $api -}}
+# Health of the new API pods during a canary release. One failed measurement aborts the release and the
+# stable pods take over again. Queries fall back to 0 while the canary has had no traffic yet.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ $api }}-canary
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  args:
+    - name: canary-hash
+  metrics:
+    - name: error-rate
+      interval: 1m
+      failureLimit: 0
+      successCondition: result[0] <= {{ $a.maxErrorRate }}
+      provider:
+        prometheus:
+          address: {{ .Values.monitoring.prometheusUrl }}
+          query: |
+            (sum(rate(minibricks_http_requests_total{ {{- $pods }}, status="5xx"}[2m])) or vector(0))
+              / clamp_min(sum(rate(minibricks_http_requests_total{ {{- $pods }}}[2m])) or vector(0), 0.001)
+    - name: p95-latency
+      interval: 1m
+      failureLimit: 0
+      successCondition: isNaN(result[0]) || result[0] <= {{ $a.maxP95Seconds }}
+      provider:
+        prometheus:
+          address: {{ .Values.monitoring.prometheusUrl }}
+          query: |
+            histogram_quantile(0.95, sum by (le) (rate(minibricks_http_request_duration_seconds_bucket{ {{- $pods }}}[2m])))
+              or vector(0)
+    - name: restarts
+      interval: 1m
+      failureLimit: 0
+      successCondition: result[0] <= {{ $a.maxRestarts }}
+      provider:
+        prometheus:
+          address: {{ .Values.monitoring.prometheusUrl }}
+          query: |
+            sum(kube_pod_container_status_restarts_total{ {{- $pods }}}) or vector(0)
+{{- end }}

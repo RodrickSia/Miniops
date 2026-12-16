@@ -1,7 +1,15 @@
 {{- $api := include "minibricks.apiService" . -}}
 {{- $ns := .Release.Namespace -}}
+{{- $canary := .Values.api.canary.enabled -}}
+{{- if $canary }}
+# A canary Rollout (Argo Rollouts): a release first replaces some of the API pods, and moves on only while
+# the AnalysisTemplate below finds them healthy in Prometheus; otherwise it goes back to the stable pods.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+{{- else }}
 apiVersion: apps/v1
 kind: Deployment
+{{- end }}
 metadata:
   name: {{ $api }}
   labels:
@@ -14,8 +22,31 @@ spec:
   selector:
     matchLabels:
       {{- include "minibricks.selector" (dict "ctx" . "component" "api") | nindent 6 }}
+  {{- if $canary }}
+  revisionHistoryLimit: 5
+  # a canary that never becomes ready (bad image, crash loop) is abandoned after this long
+  progressDeadlineSeconds: {{ .Values.api.canary.progressDeadlineSeconds }}
+  progressDeadlineAbort: true
+  strategy:
+    canary:
+      maxUnavailable: 0
+      maxSurge: 1
+      steps:
+        {{- toYaml .Values.api.canary.steps | nindent 8 }}
+      {{- if .Values.monitoring.enabled }}
+      analysis:
+        templates:
+          - templateName: {{ $api }}-canary
+        startingStep: 1
+        args:
+          - name: canary-hash
+            valueFrom:
+              podTemplateHashValue: Latest
+      {{- end }}
+  {{- else }}
   strategy:
     rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  {{- end }}
   template:
     metadata:
       labels:

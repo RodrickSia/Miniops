@@ -53,6 +53,22 @@ api:
     targetCPUUtilizationPercentage: 70
   podDisruptionBudget:
     minAvailable: 1
+  # Canary releases with Argo Rollouts (the controller must be installed; Argo CD's rollouts.enabled).
+  # Without a traffic router the split follows the pod count: with 2-3 replicas, one pod runs the new
+  # version during the first step. With monitoring on, Prometheus checks the new pods all along.
+  canary:
+    enabled: false
+    progressDeadlineSeconds: 600
+    steps:
+      - setWeight: 34
+      - pause: {duration: 4m}
+      - setWeight: 67
+      - pause: {duration: 2m}
+    # what the new pods must stay under (AnalysisTemplate), checked every minute
+    analysis:
+      maxErrorRate: 0.05    # share of 5xx answers
+      maxP95Seconds: 2      # request latency
+      maxRestarts: 0        # container restarts
 
 ui:
   replicas: 2
