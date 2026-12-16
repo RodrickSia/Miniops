@@ -1,7 +1,7 @@
 # Requirements status
 
 Where each functional requirement in [SPEC.md](SPEC.md) stands, and how it was checked. Updated 2026-12-16,
-on dev image tag `650bfb6a4f5c`.
+on dev image tag `4228d99319c0`.
 
 ## How things were checked
 
@@ -54,6 +54,7 @@ drift image. It uses its own throwaway users and deletes its project at the end.
 | FR-11.2 Build, push and bump on merge | Built | Switched off until the GitHub repository variables are set; releases are built by hand meanwhile |
 | FR-11.3 dev and prod | Done | Separate values files; prod not deployed (cost) |
 | FR-11.4 Terraform plan and apply workflow | Built | Needs the same repository variables |
+| FR-11.5 Progressive delivery (stretch) | Done for the API | Canary with Argo Rollouts on dev: a release passed all checks, and a release with a failing check was aborted automatically while the old version kept answering |
 | FR-12 ML project template | Built | Template and workflow in `templates/ml-project`; not run from a separate repository yet |
 | FR-13.1 / 13.2 / 13.3 UI, REST API with OpenAPI, CLI | Done | UI on dev; CLI tests |
 | FR-14.1 Encrypted project secrets | Done | e2e on dev: the job sees the secret, the log does not contain it |
@@ -61,6 +62,7 @@ drift image. It uses its own throwaway users and deletes its project at the end.
 ## Not done
 
 - Stretch goals (FR-1.4, FR-2.6/2.7, FR-3.4, FR-4.5, FR-5.4–5.6, FR-6.5, FR-7.4, FR-8.5/8.6, FR-9.6–9.8,
-  FR-10.5, FR-11.5, FR-14.2) are not built, except spot instances (FR-2.6), which dev uses.
-- Deployments are rolling updates (no downtime), not blue-green or canary; that would need Argo Rollouts
-  (FR-11.5).
+  FR-10.5, FR-14.2) are not built, except spot instances (FR-2.6), which dev uses, and canary releases of
+  the API (FR-11.5).
+- The UI and MLflow are released as rolling updates, not canaries. Model endpoints have no canary or
+  traffic split (FR-8.5).

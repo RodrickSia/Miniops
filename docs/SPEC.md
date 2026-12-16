@@ -443,6 +443,18 @@ Format: **Decision** → *Why* → *Alternatives rejected (and why)* → *Trade-
   dataset version the model was trained on. Endpoints log a sample of requests as Parquet, with PII
   columns hashed before they leave the pod.
 
+### D15b. Canary releases of the API with Argo Rollouts (FR-11.5)
+- **Why:** the API is where a bad release hurts most (every page and every run goes through it). A canary
+  shows the new version to a third of the requests first, and Prometheus, now in the cluster anyway,
+  decides whether it goes further. An abort needs no human.
+- **How:** a basic canary without a traffic router (the split follows the pod count), background analysis
+  of the new pods (5xx share, p95 latency, restarts) plus smoke requests through a canary-only Service,
+  so the analysis has traffic to judge on a quiet cluster.
+- **Rejected:** blue-green (doubles the API for the release, and the switch is all at once); routing by
+  weight through Traefik (finer splits, but more moving parts for 2–3 replicas).
+- **Trade-off:** with 2–3 replicas the steps are coarse (one pod, then two); the UI is not a canary
+  because two builds side by side break asset loading.
+
 ### D16. Separate monitoring for users and operators; BYO metrics are pushed and labeled on the server
 - **Why:** users care about *their* jobs, endpoints and drift; operators care about the cluster. The platform cannot scrape machines behind NAT, so the agent pushes. **The API adds the `project` label on the server**, because a client-supplied label could be faked to pollute or read another project's data.
 - **Trade-off:** the API acts as a metrics gateway, which adds load (fine at this scale).

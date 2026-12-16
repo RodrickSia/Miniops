@@ -20,7 +20,7 @@ The specification and the decision log (why each choice was made) are in [docs/S
 | `cli/` | `mb`, the command line (`mb job submit . --wait`) |
 | `images/` | Base environments (scikit-learn, XGBoost, LightGBM, PyTorch CPU), serving, MLflow, Terraform runner |
 | `deploy/helm/minibricks/` | Helm chart for the platform services |
-| `deploy/argocd/` | Argo CD app of apps: Traefik and the platform |
+| `deploy/argocd/` | Argo CD app of apps: Traefik, Argo Rollouts, monitoring and the platform (the API is released as a canary) |
 | `deploy/values/` | Per-environment chart values (CI bumps the dev image tag) |
 | `deploy/kind/` | The chart on a local kind cluster |
 | `monitoring/` | Monitoring chart: Prometheus, Alertmanager, Grafana, Loki, Alloy, MiniBricks alerts and dashboards |

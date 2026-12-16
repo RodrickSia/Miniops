@@ -99,7 +99,49 @@ cd infra/terraform/envs/dev && terraform plan     # review before any apply
 
 1. `make push REGISTRY=<account>.dkr.ecr.us-east-1.amazonaws.com/minibricks TAG=<sha12>`
 2. Set `image.tag` in `deploy/values/dev/values.yaml` to that tag; commit and push.
-3. Argo CD rolls it out; check that `kubectl -n minibricks get pods` shows the new tag.
+3. Argo CD rolls it out. The API goes out as a canary (below); the UI and MLflow are rolling updates.
+
+### Canary releases of the API
+
+The API is an Argo Rollouts `Rollout` (`api.canary` in the chart, switched on by `rollouts.enabled` in the
+Argo CD apps). When its pod template changes (a new image tag, settings), the release goes:
+
+| Step | New version | Old version |
+|---|---|---|
+| 1. `setWeight: 34`, pause 4 min | 1 pod | 2 pods |
+| 2. `setWeight: 67`, pause 2 min | 2 pods | 1 pod |
+| 3. done | all pods | none |
+
+There is no traffic router: Traefik spreads requests over all API pods, so the split follows the pod
+count. From step 1 on, the AnalysisTemplate `minibricks-api-canary` checks the new pods every minute:
+
+| Check | Pass |
+|---|---|
+| `smoke-ready`: `GET /readyz` through the `minibricks-api-canary` Service | `ready` (database reachable) |
+| `smoke-api`: `GET /api/openapi.json` through the same Service | served |
+| `error-rate` (Prometheus) | at most 5% of answers are 5xx |
+| `p95-latency` (Prometheus) | at most 2 s |
+| `restarts` (kube-state-metrics) | no container restarts |
+
+A failed check, five errors in a row from a check, or new pods not ready within 10 minutes abort the
+release: the new pods go away and the old version keeps serving. The alert `MiniBricksCanaryAborted`
+fires. The release then stays aborted until the next change to the pod template, or a retry.
+
+```bash
+kubectl -n minibricks get rollout minibricks-api            # phase, step
+kubectl -n minibricks get analysisrun                        # one per release
+kubectl -n minibricks describe analysisrun <name>            # which check failed, and its values
+# retry an aborted release (same as `kubectl argo rollouts retry`)
+kubectl -n minibricks patch rollout minibricks-api --subresource status --type merge -p '{"status":{"abort":false}}'
+# skip the remaining pauses (same as `kubectl argo rollouts promote --full`)
+kubectl -n minibricks patch rollout minibricks-api --subresource status --type merge -p '{"status":{"promoteFull":true}}'
+```
+
+To undo a release that already finished, revert the tag commit in `deploy/values/dev/values.yaml`:
+that is itself released as a canary.
+
+The UI stays on rolling updates. Two UI builds served side by side for minutes would send browsers asset
+names that the other build does not have.
 
 ### Turning on full CI/CD
 
