@@ -11,6 +11,10 @@ publicUrl: http://localhost:8080
 monitoring:
   enabled: true  # monitoring/ chart, and the API's monitoring settings
 
+rollouts:
+  enabled: true  # Argo Rollouts, and canary releases of the API
+  chartVersion: 2.44.1
+
 traefik:
   chartVersion: 43.3.0
   replicas: 2

@@ -23,12 +23,19 @@ spec:
           registry: {{ .Values.imageRegistry }}
         monitoring:
           enabled: {{ .Values.monitoring.enabled }}
+        api:
+          canary:
+            enabled: {{ .Values.rollouts.enabled }}
   destination:
     server: https://kubernetes.default.svc
     # Terraform creates the namespace together with its Secret and ConfigMap.
     namespace: minibricks
   syncPolicy:
     automated: {prune: true, selfHeal: true}
+    syncOptions:
+      # Remove replaced objects only once the rest is healthy: when the API moves from a Deployment to a
+      # Rollout, the old pods keep serving until the new ones are ready.
+      - PruneLast=true
     retry:
       limit: 10
       backoff: {duration: 15s, factor: 2, maxDuration: 5m}
@@ -36,5 +43,9 @@ spec:
     # the HPA owns the replica count
     - group: apps
       kind: Deployment
+      name: minibricks-api
+      jsonPointers: [/spec/replicas]
+    - group: argoproj.io
+      kind: Rollout
       name: minibricks-api
       jsonPointers: [/spec/replicas]

@@ -1,0 +1,43 @@
+{{- if .Values.rollouts.enabled }}
+# Argo Rollouts: canary releases of the MiniBricks API (deploy/helm/minibricks, api.canary). Before the
+# platform, so the Rollout and AnalysisTemplate CRDs exist when it syncs.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argo-rollouts
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: minibricks
+  source:
+    repoURL: https://argoproj.github.io/argo-helm
+    chart: argo-rollouts
+    targetRevision: {{ .Values.rollouts.chartVersion }}
+    helm:
+      valuesObject:
+        installCRDs: true
+        controller:
+          replicas: 1
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          metrics:
+            enabled: true
+            serviceMonitor:
+              enabled: {{ .Values.monitoring.enabled }}
+        dashboard:
+          enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argo-rollouts
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff: {duration: 15s, factor: 2, maxDuration: 5m}
+{{- end }}
