@@ -77,6 +77,8 @@ kube-prometheus-stack:
               requests: {storage: 2Gi}
   grafana:
     fullnameOverride: grafana
+    admin:
+      existingSecret: grafana-admin  # templates/grafana.yaml: a fixed value nothing uses
     # Signed in by MiniBricks: Traefik asks the API (/api/auth/verify-admin), which only lets org admins
     # through and passes their username in X-MB-User.
     grafana.ini:
@@ -91,6 +93,12 @@ kube-prometheus-stack:
       auth:
         disable_login_form: true
         disable_signout_menu: true
+      # No local admin and no password logins: MiniBricks is the only way in. (The chart would otherwise
+      # generate a new admin password on every render, which Argo CD sees as a change each time.)
+      auth.basic:
+        enabled: false
+      security:
+        disable_initial_admin_creation: true
       users:
         auto_assign_org_role: Admin
       analytics:

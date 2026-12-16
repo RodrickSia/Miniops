@@ -50,3 +50,14 @@ spec:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: {{ . }}}
         {{- end }}
+---
+# Required by the Grafana chart; unused, since the initial admin is never created and basic auth is off.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grafana-admin
+  labels: {{- include "mbmon.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  admin-user: admin
+  admin-password: {{ printf "unused-%s" (sha256sum .Release.Namespace) | quote }}
