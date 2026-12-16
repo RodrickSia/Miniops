@@ -24,7 +24,7 @@ groups:
           summary: "{{ $value }} API replicas available, fewer than wanted (readiness checks the database)."
       - alert: MiniBricksCanaryAborted
         # the controller reports the rollout's namespace as exported_namespace
-        expr: max by (exported_namespace, name) (rollout_info{phase="Degraded"}) == 1
+        expr: max by (exported_namespace, name) (rollout_info{phase=~"Abort|Degraded"}) == 1
         for: 1m
         labels: {severity: warning}
         annotations:
