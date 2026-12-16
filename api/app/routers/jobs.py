@@ -260,6 +260,10 @@ def rerun(run_id: uuid.UUID, access: ProjectAccess = Depends(project_access), db
     old = _get_run(db, access, run_id)
     if old.kind != KIND_JOB:
         raise HTTPException(422, "Only jobs can be re-run.")
+    # Base environment tags move with each platform release (the launcher inside them gets fixes):
+    # run on the environment's current image, and record its digest again when the run starts.
+    env = db.get(Environment, old.environment_id) if old.environment_id else None
+    image = env.image if env is not None else old.image
     run = Run(
         project_id=old.project_id,
         kind=KIND_JOB,
@@ -269,8 +273,8 @@ def rerun(run_id: uuid.UUID, access: ProjectAccess = Depends(project_access), db
         required_label=old.required_label,
         size=old.size,
         environment_id=old.environment_id,
-        image=old.image,
-        image_digest=old.image_digest,
+        image=image,
+        image_digest=old.image_digest if image == old.image else None,
         spec=old.spec,
         dataset_version_id=old.dataset_version_id,
         created_by=access.user.id,
