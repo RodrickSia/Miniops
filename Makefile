@@ -16,6 +16,7 @@ images: ## Build the platform images and the base environments (tag :dev)
 	docker build -t $(REGISTRY)/agent:$(TAG) agent
 	docker build -t $(REGISTRY)/py311-sklearn:$(TAG) -f images/py311-sklearn/Dockerfile images
 	docker build -t $(REGISTRY)/serving:$(TAG) -f images/serving/Dockerfile images
+	docker build -t $(REGISTRY)/monitor:$(TAG) -f images/monitor/Dockerfile images
 
 images-torch: ## Build the PyTorch (CPU) base environment as well
 	docker build -t $(REGISTRY)/py311-torch-cpu:$(TAG) --build-arg BASE_IMAGE=$(REGISTRY)/py311-sklearn:$(TAG) \
@@ -35,6 +36,7 @@ push: ## Build every image for linux/amd64 (EKS workers) and push it: make push 
 	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/agent:$(TAG) agent
 	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/mlflow:$(TAG) images/mlflow
 	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/serving:$(TAG) -f images/serving/Dockerfile images
+	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/monitor:$(TAG) -f images/monitor/Dockerfile images
 	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/py311-sklearn:$(TAG) -f images/py311-sklearn/Dockerfile images
 	docker buildx build --platform linux/amd64 --push -t $(REGISTRY)/py311-torch-cpu:$(TAG) \
 		--build-arg BASE_IMAGE=$(REGISTRY)/py311-sklearn:$(TAG) -f images/py311-torch-cpu/Dockerfile images

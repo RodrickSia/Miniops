@@ -7,7 +7,7 @@ CTX=kind-minibricks
 TAG=${TAG:-dev}
 
 kind get clusters 2>/dev/null | grep -qx minibricks || kind create cluster --config deploy/kind/cluster.yaml
-for image in api ui mlflow py311-sklearn serving; do
+for image in api ui mlflow py311-sklearn serving monitor; do
   kind load docker-image "minibricks/$image:$TAG" --name minibricks
 done
 
