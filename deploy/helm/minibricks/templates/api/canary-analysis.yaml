@@ -34,7 +34,7 @@ spec:
       successCondition: result != ""  # the app starts and serves its API description
       provider:
         web:
-          url: {{ $canaryUrl }}/openapi.json
+          url: {{ $canaryUrl }}/api/openapi.json
           jsonPath: "{$.openapi}"
           timeoutSeconds: 10
     - name: error-rate
