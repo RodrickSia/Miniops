@@ -136,5 +136,35 @@ Set the repository variables `AWS_RELEASE_ROLE_ARN`, `AWS_PLAN_ROLE_ARN`, `AWS_A
 
 ## 9. Monitoring
 
-Prometheus, Grafana, Alertmanager and Loki are being added; this section will describe them once
-they are deployed.
+The `monitoring` Argo CD app installs the `monitoring/` chart into the `monitoring` namespace, before the
+platform (sync wave 1):
+
+| Piece | What it does |
+|---|---|
+| Prometheus (`kps-prometheus`) | Scrapes nodes, kube-state-metrics, the API (`ServiceMonitor minibricks-api`) and every model endpoint (`PodMonitor minibricks-endpoints`, labels `project`, `endpoint`, `model_version` from the pod). 7 days on a 20 GiB gp3 volume on dev |
+| Alertmanager | Platform alerts (`alerts/platform/`), plus each project's `AlertmanagerConfig`. The operator adds a namespace matcher to those, so a project's channel only gets its own alerts |
+| Grafana | `/grafana`, org admins only. Traefik asks `GET /api/auth/verify-admin` and passes `X-MB-User`; a NetworkPolicy lets only Traefik reach Grafana. Dashboards come from `monitoring/dashboards/` |
+| Loki | Logs for 7 days, single binary on a 10 GiB volume |
+| Alloy | Tails every pod's log through the Kubernetes API and labels it with `namespace`, `project`, `run_id`, `endpoint`, `kind` |
+
+How the pieces connect:
+- **Project alert rules.** The API writes them as `PrometheusRule mb-alerts`, `AlertmanagerConfig mb-alerts`
+  and `Secret mb-alert-targets` in the project's namespace. A failure to write them shows as `sync_error`
+  on the rule.
+- **Database gauges.** Runs, queue depth, machine load, endpoint readiness and drift scores are exported by
+  the scheduler leader only, so they are never counted twice.
+- **Drift.** The leader starts a `drift` run (image `monitor`) per ready endpoint every hour, once it has
+  logged at least 30 rows in the last 24 hours. The run reads the inference Parquet files and the training
+  dataset through presigned URLs and posts its scores and HTML report back.
+
+Checks:
+
+```bash
+kubectl -n monitoring get pods
+kubectl -n monitoring port-forward svc/kps-prometheus 9090    # then /targets and /alerts
+kubectl -n proj-<slug> get prometheusrules,alertmanagerconfigs
+kubectl -n minibricks logs deploy/minibricks-api | grep -i drift
+```
+
+On a cluster without the monitoring chart, leave `monitoring.enabled` off: pages still show job
+statistics, drift reports and alert rules, and charts say metrics are unavailable.

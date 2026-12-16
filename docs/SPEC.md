@@ -429,6 +429,20 @@ Format: **Decision** → *Why* → *Alternatives rejected (and why)* → *Trade-
 - **Rejected:** ELK (too heavy on memory for t3 nodes); a SaaS product such as Datadog (cost, and less to learn).
 - **Trade-off:** Prometheus HA needs deduplication (Thanos or Mimir is a stretch goal).
 
+### D15a. How monitoring was built (revised details of D15 and FR-9)
+- **Alloy instead of Promtail:** Promtail is end-of-life. Alloy reads pod logs through the Kubernetes API,
+  so it runs as one Deployment and needs no host mounts.
+- **Project views through the API, not Grafana teams:** the Monitoring page draws its own charts from fixed
+  PromQL and LogQL templates. The API always puts the project's namespace into the query, and names users
+  pass in (endpoint, run, kind) must match a strict pattern. Grafana stays for org admins (operators).
+- **Loki on a filesystem volume** on dev, not S3: one replica is enough at this scale, and it is one bucket
+  policy fewer. Prod can move it to S3 with the chart's values.
+- **Alert rules as Prometheus Operator objects** in the project's namespace, written by the API. Alertmanager
+  matches each project's channels on that namespace, so a project cannot route another's alerts.
+- **Drift as a platform job:** an hourly run of the `monitor` image (Evidently) per endpoint, against the
+  dataset version the model was trained on. Endpoints log a sample of requests as Parquet, with PII
+  columns hashed before they leave the pod.
+
 ### D16. Separate monitoring for users and operators; BYO metrics are pushed and labeled on the server
 - **Why:** users care about *their* jobs, endpoints and drift; operators care about the cluster. The platform cannot scrape machines behind NAT, so the agent pushes. **The API adds the `project` label on the server**, because a client-supplied label could be faked to pollute or read another project's data.
 - **Trade-off:** the API acts as a metrics gateway, which adds load (fine at this scale).
