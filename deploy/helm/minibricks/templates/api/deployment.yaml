@@ -29,6 +29,7 @@ spec:
   progressDeadlineAbort: true
   strategy:
     canary:
+      canaryService: {{ $api }}-canary
       maxUnavailable: 0
       maxSurge: 1
       steps:

@@ -10,3 +10,20 @@ spec:
     {{- include "minibricks.selector" (dict "ctx" . "component" "api") | nindent 4 }}
   ports:
     - {name: http, port: 8000, targetPort: http}
+{{- if .Values.api.canary.enabled }}
+---
+# During a canary release Argo Rollouts points this Service at the new pods only, so the analysis can
+# send them requests of its own. Not labelled as the api component: Prometheus already scrapes those pods.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "minibricks.apiService" . }}-canary
+  labels:
+    {{- include "minibricks.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api-canary
+spec:
+  selector:
+    {{- include "minibricks.selector" (dict "ctx" . "component" "api") | nindent 4 }}
+  ports:
+    - {name: http, port: 8000, targetPort: http}
+{{- end }}

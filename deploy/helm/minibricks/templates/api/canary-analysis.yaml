@@ -2,9 +2,11 @@
 {{- $api := include "minibricks.apiService" . -}}
 {{- $ns := .Release.Namespace -}}
 {{- $a := .Values.api.canary.analysis -}}
+{{- $canaryUrl := printf "http://%s-canary.%s.svc.cluster.local:8000" $api $ns -}}
 {{- $pods := printf "namespace=\"%s\", pod=~\"%s-{{args.canary-hash}}-.*\"" $ns $api -}}
 # Health of the new API pods during a canary release. One failed measurement aborts the release and the
-# stable pods take over again. Queries fall back to 0 while the canary has had no traffic yet.
+# stable pods take over again. The smoke checks call the new pods directly (through the canary Service),
+# so a quiet cluster still sends them requests that the error and latency checks can judge.
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:
@@ -17,6 +19,24 @@ spec:
   args:
     - name: canary-hash
   metrics:
+    - name: smoke-ready
+      interval: 1m
+      failureLimit: 0
+      successCondition: result == "ready"  # the database answers
+      provider:
+        web:
+          url: {{ $canaryUrl }}/readyz
+          jsonPath: "{$.status}"
+          timeoutSeconds: 10
+    - name: smoke-api
+      interval: 1m
+      failureLimit: 0
+      successCondition: result != ""  # the app starts and serves its API description
+      provider:
+        web:
+          url: {{ $canaryUrl }}/openapi.json
+          jsonPath: "{$.openapi}"
+          timeoutSeconds: 10
     - name: error-rate
       interval: 1m
       failureLimit: 0
