@@ -1,0 +1,222 @@
+# MiniBricks monitoring. Environment files (deploy/values/<env>/monitoring.yaml) override sizes and storage.
+
+# Where the MiniBricks API runs: Prometheus scrapes it and Grafana's sign-in asks it (ForwardAuth).
+platform:
+  namespace: minibricks
+  apiService: minibricks-api
+  apiPort: 8000
+
+grafana:
+  route:
+    enabled: true  # /grafana on the Traefik entry points, org admins only
+    entryPoints: [web]
+    host: ""
+  ingressNamespaces: [traefik]  # namespaces allowed to reach Grafana (Traefik)
+
+kube-prometheus-stack:
+  fullnameOverride: kps
+  crds:
+    enabled: true
+  # The control plane is managed (EKS) or not reachable (kind): there is nothing to scrape there.
+  kubeEtcd: {enabled: false}
+  kubeControllerManager: {enabled: false}
+  kubeScheduler: {enabled: false}
+  kubeProxy: {enabled: false}
+  defaultRules:
+    rules:
+      etcd: false
+      kubeControllerManager: false
+      kubeSchedulerAlerting: false
+      kubeSchedulerRecording: false
+      kubeProxy: false
+  kube-state-metrics:
+    fullnameOverride: kube-state-metrics
+  prometheus-node-exporter:
+    fullnameOverride: node-exporter
+  prometheusOperator:
+    fullnameOverride: prometheus-operator
+  prometheus:
+    prometheusSpec:
+      replicas: 1
+      retention: 7d
+      retentionSize: 15GB
+      # Pick up rules and monitors from every namespace: project PrometheusRules are written by the API.
+      ruleSelectorNilUsesHelmValues: false
+      serviceMonitorSelectorNilUsesHelmValues: false
+      podMonitorSelectorNilUsesHelmValues: false
+      probeSelectorNilUsesHelmValues: false
+      ruleNamespaceSelector: {}
+      serviceMonitorNamespaceSelector: {}
+      podMonitorNamespaceSelector: {}
+      resources:
+        requests: {cpu: 200m, memory: 1Gi}
+        limits: {memory: 2Gi}
+      storageSpec:
+        volumeClaimTemplate:
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests: {storage: 20Gi}
+  alertmanager:
+    alertmanagerSpec:
+      replicas: 1
+      # Project AlertmanagerConfigs: the operator adds a namespace matcher to each, so a project's
+      # channels only ever receive that project's alerts.
+      alertmanagerConfigSelector: {}
+      alertmanagerConfigNamespaceSelector: {}
+      alertmanagerConfigMatcherStrategy:
+        type: OnNamespace
+      resources:
+        requests: {cpu: 20m, memory: 64Mi}
+        limits: {memory: 256Mi}
+      storage:
+        volumeClaimTemplate:
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests: {storage: 2Gi}
+  grafana:
+    fullnameOverride: grafana
+    # Signed in by MiniBricks: Traefik asks the API (/api/auth/verify-admin), which only lets org admins
+    # through and passes their username in X-MB-User.
+    grafana.ini:
+      server:
+        root_url: "%(protocol)s://%(domain)s/grafana/"
+        serve_from_sub_path: true
+      auth.proxy:
+        enabled: true
+        header_name: X-MB-User
+        header_property: username
+        auto_sign_up: true
+      auth:
+        disable_login_form: true
+        disable_signout_menu: true
+      users:
+        auto_assign_org_role: Admin
+      analytics:
+        reporting_enabled: false
+        check_for_updates: false
+    sidecar:
+      dashboards:
+        enabled: true
+        searchNamespace: ALL
+        folderAnnotation: grafana_folder
+        provider:
+          foldersFromFilesStructure: true
+    additionalDataSources:
+      - name: Loki
+        type: loki
+        uid: loki
+        url: http://loki:3100
+        access: proxy
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 384Mi}
+
+loki:
+  enabled: true
+  fullnameOverride: loki
+  deploymentMode: SingleBinary
+  loki:
+    auth_enabled: false
+    commonConfig:
+      replication_factor: 1
+    storage:
+      type: filesystem
+    schemaConfig:
+      configs:
+        - from: "2024-01-01"
+          store: tsdb
+          object_store: filesystem
+          schema: v13
+          index: {prefix: index_, period: 24h}
+    limits_config:
+      retention_period: 168h
+      allow_structured_metadata: true
+      volume_enabled: true
+    compactor:
+      retention_enabled: true
+      delete_request_store: filesystem
+    pattern_ingester:
+      enabled: false
+  singleBinary:
+    replicas: 1
+    persistence:
+      size: 10Gi
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}
+  backend: {replicas: 0}
+  read: {replicas: 0}
+  write: {replicas: 0}
+  gateway: {enabled: false}
+  chunksCache: {enabled: false}
+  resultsCache: {enabled: false}
+  lokiCanary: {enabled: false}
+  test: {enabled: false}
+  minio: {enabled: false}
+
+alloy:
+  enabled: true
+  fullnameOverride: alloy
+  controller:
+    type: deployment
+    replicas: 1
+  alloy:
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 512Mi}
+    # Tail every pod's logs through the Kubernetes API and label them so the API can scope log search to a
+    # project (namespace) and narrow it to a run, an endpoint or a kind of work.
+    configMap:
+      content: |
+        discovery.kubernetes "pods" {
+          role = "pod"
+        }
+
+        discovery.relabel "pods" {
+          targets = discovery.kubernetes.pods.targets
+          rule {
+            source_labels = ["__meta_kubernetes_namespace"]
+            target_label  = "namespace"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_name"]
+            target_label  = "pod"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_container_name"]
+            target_label  = "container"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+            target_label  = "app"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_label_minibricks_io_project"]
+            target_label  = "project"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_label_minibricks_io_run_id"]
+            target_label  = "run_id"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_label_minibricks_io_deployment"]
+            target_label  = "endpoint"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_label_minibricks_io_kind"]
+            target_label  = "kind"
+          }
+        }
+
+        loki.source.kubernetes "pods" {
+          targets    = discovery.relabel.pods.output
+          forward_to = [loki.write.default.receiver]
+        }
+
+        loki.write "default" {
+          endpoint {
+            url = "http://loki:3100/loki/api/v1/push"
+          }
+        }

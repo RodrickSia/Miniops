@@ -1,0 +1,45 @@
+# Model endpoints in every project namespace (FR-8.4). Project, endpoint and model version come from the
+# pod labels the platform sets, never from the model container.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: minibricks-endpoints
+  labels: {{- include "mbmon.labels" . | nindent 4 }}
+  annotations: {{- include "mbmon.crAnnotations" . | nindent 4 }}
+spec:
+  namespaceSelector: {any: true}
+  selector:
+    matchExpressions:
+      - {key: minibricks.io/managed, operator: In, values: ["true"]}
+      - {key: minibricks.io/deployment, operator: Exists}
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      relabelings:
+        - {sourceLabels: [__meta_kubernetes_pod_label_minibricks_io_project], targetLabel: project}
+        - {sourceLabels: [__meta_kubernetes_pod_label_minibricks_io_deployment], targetLabel: endpoint}
+        - {sourceLabels: [__meta_kubernetes_pod_label_minibricks_io_model_version], targetLabel: model_version}
+      metricRelabelings:
+        # only the serving metrics: keep the per-pod cardinality small
+        - {sourceLabels: [__name__], regex: "mb_serving_.*", action: keep}
+---
+# The control-plane API: request metrics, scheduler leadership, queue and the leader's database gauges.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: minibricks-api
+  labels: {{- include "mbmon.labels" . | nindent 4 }}
+  annotations: {{- include "mbmon.crAnnotations" . | nindent 4 }}
+spec:
+  namespaceSelector:
+    matchNames: [{{ .Values.platform.namespace }}]
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: api
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      # The leader's gauges already carry project labels set from the database: keep them as they are.
+      honorLabels: true

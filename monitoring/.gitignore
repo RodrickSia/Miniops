@@ -1,0 +1,2 @@
+# Helm fetches the subcharts (helm dependency build); they are not committed
+charts/

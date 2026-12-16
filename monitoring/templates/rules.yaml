@@ -1,0 +1,12 @@
+# Operator alerts (FR-10.4). The rules live in alerts/platform/ next to this chart.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: minibricks-platform
+  labels: {{- include "mbmon.labels" . | nindent 4 }}
+  annotations: {{- include "mbmon.crAnnotations" . | nindent 4 }}
+spec:
+  groups:
+  {{- range $path, $_ := .Files.Glob "alerts/platform/*.yaml" }}
+    {{- get ($.Files.Get $path | fromYaml) "groups" | toYaml | nindent 4 }}
+  {{- end }}

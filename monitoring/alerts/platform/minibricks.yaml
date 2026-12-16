@@ -1,0 +1,58 @@
+# Operator alerts (FR-10.4). kube-prometheus-stack adds its own (pods crash-looping, PVCs filling, ...).
+# The EKS control plane and etcd are managed by AWS and are not scraped; RDS failover shows up as the API
+# losing readiness.
+groups:
+  - name: minibricks-platform
+    rules:
+      - alert: MiniBricksApiDown
+        expr: sum(up{namespace="minibricks", service="minibricks-api"}) < 1 or absent(up{namespace="minibricks", service="minibricks-api"})
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: No MiniBricks API replica answers scrapes.
+      - alert: MiniBricksApiReplicasUnavailable
+        expr: kube_deployment_status_replicas_available{namespace="minibricks", deployment="minibricks-api"} < kube_deployment_spec_replicas{namespace="minibricks", deployment="minibricks-api"}
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} API replicas available, fewer than wanted (readiness checks the database)."
+      - alert: MiniBricksApi5xx
+        expr: |
+          sum(rate(minibricks_http_requests_total{status="5xx"}[5m]))
+            / clamp_min(sum(rate(minibricks_http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 5% of API requests fail with 5xx ({{ $value | humanizePercentage }})."
+      - alert: MiniBricksSchedulerNoLeader
+        expr: max(minibricks_scheduler_leader) < 1 or absent(minibricks_scheduler_leader)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: No API replica holds the scheduler lease; runs are not being dispatched.
+      - alert: MiniBricksQueueBacklog
+        expr: sum(max without (instance, pod, endpoint) (minibricks_queue_depth)) > 20
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} runs have been waiting in the queue for 15 minutes."
+      - alert: MiniBricksNodeNotReady
+        expr: kube_node_status_condition{condition="Ready", status="true"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Node {{ $labels.node }} is not Ready."
+      - alert: MiniBricksNodeDiskAbove85
+        expr: |
+          (1 - node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}
+             / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}) > 0.85
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Disk on {{ $labels.instance }} is {{ $value | humanizePercentage }} full."
+      - alert: MiniBricksMachineOffline
+        expr: max by (project, machine) (minibricks_machine_up) == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Machine {{ $labels.machine }} of project {{ $labels.project }} is offline."
