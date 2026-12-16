@@ -83,7 +83,7 @@ ui-dev: ## Run the UI dev server (hot reload) against the running stack
 	cd ui && MB_API_URL=http://localhost:8080 npm run dev
 
 # --- tests ---------------------------------------------------------------------------------------
-test: test-api test-agent test-cli test-ui ## Run every test suite and linter
+test: test-api test-agent test-cli test-images test-ui ## Run every test suite and linter (not e2e)
 
 test-api: ## API: ruff and pytest against a throwaway Postgres
 	@docker start $(TEST_PG) >/dev/null 2>&1 || docker run -d --name $(TEST_PG) -p 55432:5432 \
@@ -96,6 +96,13 @@ test-agent: ## Agent: ruff and pytest
 
 test-cli: ## CLI: ruff and pytest
 	cd cli && uv run ruff check . && uv run pytest -q
+
+test-images: ## Scripts baked into the images (serving wrapper, mb-run, drift job): ruff and pytest
+	cd images && uv run ruff check . && uv run ruff format --check . && uv run pytest -q
+
+test-e2e: ## End to end against a running MiniBricks: make test-e2e URL=http://localhost:8090
+	@test -n "$(URL)" || { echo "usage: make test-e2e URL=<MiniBricks URL>"; exit 2; }
+	cd tests/e2e && MB_E2E_URL=$(URL) uv run pytest -v --durations=0
 
 test-ui: ## UI: type-check, lint and production build
 	cd ui && npm run lint && npm run build

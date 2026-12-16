@@ -23,7 +23,9 @@ The specification and the decision log (why each choice was made) are in [docs/S
 | `deploy/argocd/` | Argo CD app of apps: Traefik and the platform |
 | `deploy/values/` | Per-environment chart values (CI bumps the dev image tag) |
 | `deploy/kind/` | The chart on a local kind cluster |
+| `monitoring/` | Monitoring chart: Prometheus, Alertmanager, Grafana, Loki, Alloy, MiniBricks alerts and dashboards |
 | `infra/terraform/` | `bootstrap` (state, CI roles, registry), modules `network`, `eks`, `data`, `platform`, `compute-node`, environments `dev` and `prod` |
+| `tests/e2e/` | End-to-end tests against a running MiniBricks |
 | `templates/ml-project/` | Starter repository for platform users, with ML CI |
 | `.github/workflows/` | CI, release (images and the GitOps bump) and Terraform plan/apply |
 
@@ -118,6 +120,40 @@ cd infra/terraform/envs/dev && terraform destroy
 
 The bootstrap stack (state bucket, ECR, CI roles) costs cents a month and can stay.
 
+## Tests
+
+| Suite | Where | Runs |
+|---|---|---|
+| API unit tests (query templates, alert rendering) | `api/tests/unit` | `make test-api` (both API suites) |
+| API integration tests (real Postgres, fake Kubernetes, MLflow, Prometheus) | `api/tests/integration` | `make test-api` |
+| Image scripts (serving wrapper, `mb-run`, the drift job) | `images/tests` | `make test-images` |
+| Agent and CLI | `agent/tests`, `cli/tests` | `make test-agent`, `make test-cli` |
+| End to end, against a running MiniBricks | `tests/e2e` | `make test-e2e URL=http://localhost:8090` |
+
+The end-to-end suite signs up two throwaway users and goes through one project's life: tokens, project
+isolation, datasets, a training job with parameters, secrets and a dataset, failed, cancelled and re-run
+jobs, the promotion gate, an endpoint with prediction, update and rollback, inference logging, a drift
+check on shifted data, endpoint metrics in Prometheus, alert rules, log search scoped to the project,
+and a notebook server. It deletes the project at the end. It takes 5 to 10 minutes; the `e2e` workflow
+runs it on demand against any URL.
+
+## Monitoring
+
+Each project has a **Monitoring** page:
+- jobs per hour, failure rate, run times and queue wait
+- per-endpoint requests, latency (p50/p95/p99) and errors by model version, and predicted classes
+- drift checks with per-feature scores and the Evidently report
+- log search
+- alert rules that notify Slack, Discord, a webhook or email
+
+Metrics and logs are read through the API with the project's namespace fixed in every query, so one
+project cannot see another's.
+
+Endpoints log a sample of their requests (Parquet, PII columns hashed) and a drift job compares the
+last day of requests with the model's training dataset every hour. Org admins also get Grafana at
+`/grafana`, with platform and project dashboards. Operator alerts cover the API, the scheduler, the
+queue, nodes, disks and machines.
+
 ## Known limitations
 
 - **HTTP only.** The load balancer listens on port 80. For HTTPS, point a domain at it, add an ACM
@@ -127,5 +163,5 @@ The bootstrap stack (state bucket, ECR, CI roles) costs cents a month and can st
   experiments to any signed-in user.
 - **Machine agents are trusted.** A BYO machine receives registry credentials that can pull platform
   images and push environment images. Register only machines you control.
-- **Monitoring** (FR-9, FR-10) is not built yet.
+- **Log search** covers platform pods only. A BYO machine's run logs are on the run's page, not in Loki.
 - MLflow links printed in run logs use the in-cluster address; open runs from the MiniBricks UI instead.
