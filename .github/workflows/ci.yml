@@ -166,6 +166,8 @@ jobs:
           done
       - name: Lint and render the monitoring chart
         run: |
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm repo add grafana https://grafana.github.io/helm-charts
           helm dependency build monitoring
           for env in dev prod; do
             helm lint monitoring -f deploy/values/$env/monitoring.yaml
