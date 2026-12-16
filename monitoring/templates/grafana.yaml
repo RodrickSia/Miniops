@@ -13,6 +13,9 @@ spec:
   forwardAuth:
     address: http://{{ .Values.platform.apiService }}.{{ .Values.platform.namespace }}.svc.cluster.local:{{ .Values.platform.apiPort }}/api/auth/verify-admin
     authResponseHeaders: [X-MB-User]
+    # Drop every X-Forwarded-* header the client sent; the auth answer is a few bytes.
+    trustForwardHeader: false
+    maxResponseBodySize: 65536
 ---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute

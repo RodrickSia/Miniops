@@ -12,6 +12,9 @@ spec:
   forwardAuth:
     address: http://{{ include "minibricks.apiService" . }}.{{ .Release.Namespace }}.svc.cluster.local:8000/api/auth/verify
     authResponseHeaders: [X-MB-User, X-MB-Run]
+    # Drop every X-Forwarded-* header the client sent; the auth answer is a few bytes.
+    trustForwardHeader: false
+    maxResponseBodySize: 65536
 ---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
