@@ -88,6 +88,14 @@ spec:
                 name: {{ .Values.platform.secret }}
           env:
             - {name: HOME, value: /tmp}
+            {{- if and .Values.monitoring.enabled .Values.monitoring.otlpEndpoint }}
+            # OpenTelemetry traces (the image's mb-mlflow-server), through Alloy into Tempo
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ .Values.monitoring.otlpEndpoint | quote }}}
+            - {name: OTEL_SERVICE_NAME, value: minibricks-mlflow}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "deployment.environment={{ .Values.environment }},k8s.namespace.name={{ $ns }},k8s.pod.name=$(POD_NAME)"}
+            {{- end }}
           readinessProbe:
             httpGet: {path: /mlflow/health, port: http}
             periodSeconds: 10

@@ -2,7 +2,7 @@
 # The release workflow sets image.tag to the commit it built on main.
 environment: dev
 image:
-  tag: f1e925f0cf47
+  tag: d46cadb3522d
 api:
   autoscaling:
     minReplicas: 2
