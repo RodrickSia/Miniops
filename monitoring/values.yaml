@@ -105,47 +105,77 @@ kube-prometheus-stack:
         reporting_enabled: false
         check_for_updates: false
     sidecar:
+      datasources:
+        enabled: false  # see datasources below
       dashboards:
         enabled: true
         searchNamespace: ALL
         folderAnnotation: grafana_folder
+        # Grafana re-reads the dashboard files every 30 s by itself; the sidecar's reload call would need
+        # an admin password login, which this Grafana does not allow, and only fail.
+        skipReload: true
         provider:
           foldersFromFilesStructure: true
     # Grafana lives under /grafana and redirects /metrics there
     serviceMonitor:
       path: /grafana/metrics
+    # Data sources live in Grafana's own config file rather than with the sidecar. The sidecar can only make
+    # Grafana re-read them through its admin API, which needs a password login, and there is none here
+    # (auth.basic off, no local admin). From the config file a change is part of the pod's config
+    # checksum, so Grafana restarts and picks it up by itself.
+    #
     # Loki for logs and Tempo for traces, linked both ways: a log line with trace_id=<id> gets a link to
-    # its trace, and a span links to the logs of its namespace that mention its trace ID. ($$ stops Grafana
-    # from reading ${__value.raw} as an environment variable when it loads the file.)
-    additionalDataSources:
-      - name: Loki
-        type: loki
-        uid: loki
-        url: http://loki:3100
-        access: proxy
-        jsonData:
-          derivedFields:
-            - name: TraceID
-              matcherRegex: "trace_id=(\\w+)"
-              datasourceUid: tempo
-              url: "$${__value.raw}"
-      - name: Tempo
-        type: tempo
-        uid: tempo
-        url: http://tempo:3200
-        access: proxy
-        jsonData:
-          tracesToLogsV2:
-            datasourceUid: loki
-            spanStartTimeShift: "-5m"
-            spanEndTimeShift: "5m"
-            filterByTraceID: true
-            tags:
-              - {key: k8s.namespace.name, value: namespace}
-          lokiSearch:
-            datasourceUid: loki
-          nodeGraph:
-            enabled: true
+    # its trace, and a span links to the logs of its namespace that mention its trace ID. ($$ stops Grafana from reading
+    # ${__value.raw} as an environment variable when it loads the file.)
+    datasources:
+      datasources.yaml:
+        apiVersion: 1
+        datasources:
+          - name: Prometheus
+            type: prometheus
+            uid: prometheus
+            url: http://kps-prometheus.monitoring:9090/
+            access: proxy
+            isDefault: true
+            jsonData:
+              httpMethod: POST
+              timeInterval: 30s
+          - name: Alertmanager
+            type: alertmanager
+            uid: alertmanager
+            url: http://kps-alertmanager.monitoring:9093/
+            access: proxy
+            jsonData:
+              handleGrafanaManagedAlerts: false
+              implementation: prometheus
+          - name: Loki
+            type: loki
+            uid: loki
+            url: http://loki:3100
+            access: proxy
+            jsonData:
+              derivedFields:
+                - name: TraceID
+                  matcherRegex: "trace_id=(\\w+)"
+                  datasourceUid: tempo
+                  url: "$${__value.raw}"
+          - name: Tempo
+            type: tempo
+            uid: tempo
+            url: http://tempo:3200
+            access: proxy
+            jsonData:
+              tracesToLogsV2:
+                datasourceUid: loki
+                spanStartTimeShift: "-5m"
+                spanEndTimeShift: "5m"
+                filterByTraceID: true
+                tags:
+                  - {key: k8s.namespace.name, value: namespace}
+              lokiSearch:
+                datasourceUid: loki
+              nodeGraph:
+                enabled: true
     resources:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 384Mi}
