@@ -6,6 +6,11 @@
 3. download the attached dataset version to /workspace/data
 4. run the entrypoint with MLflow pointed at the run the platform created for this job
 5. close that MLflow run if the code did not
+
+With OTEL_EXPORTER_OTLP_ENDPOINT set (the platform sets it for jobs in the cluster), the run is one trace with
+a span per step, sent to the collector when the job ends. It needs no extra packages: the spans go out as
+OTLP/JSON with the standard library, so nothing is added to the job's own environment. The entrypoint gets
+TRACEPARENT, so code that uses OpenTelemetry itself can join the same trace.
 """
 
 import json
@@ -14,7 +19,9 @@ import signal
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 WORK = Path(os.environ.get("MB_WORKDIR", "/workspace"))
@@ -23,6 +30,106 @@ SRC = WORK / "src"
 
 def log(message: str) -> None:
     print(f"[mb-run] {message}", flush=True)
+
+
+class Tracer:
+    """Spans for the run and its steps, sent once at the end over OTLP/HTTP as JSON. Off without a collector;
+    failing to send never fails the job."""
+
+    def __init__(self) -> None:
+        self.endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").rstrip("/")
+        self.enabled = bool(self.endpoint)
+        self.trace_id = os.urandom(16).hex()
+        self.root_id = os.urandom(8).hex()
+        self.started = time.time_ns()
+        self.spans: list[dict] = []
+
+    @property
+    def traceparent(self) -> str:
+        return f"00-{self.trace_id}-{self.root_id}-01"
+
+    @staticmethod
+    def _attributes(values: dict) -> list[dict]:
+        out = []
+        for key, value in values.items():
+            if isinstance(value, bool) or not isinstance(value, int):
+                out.append({"key": key, "value": {"stringValue": str(value)}})
+            else:
+                out.append({"key": key, "value": {"intValue": str(value)}})
+        return out
+
+    def _span(self, name, span_id, parent, start, end, attributes, error, kind=1) -> dict:
+        span = {
+            "traceId": self.trace_id,
+            "spanId": span_id,
+            "name": name,
+            "kind": kind,
+            "startTimeUnixNano": str(start),
+            "endTimeUnixNano": str(end),
+            "attributes": self._attributes(attributes),
+            "status": {"code": 2, "message": error[:500]} if error else {"code": 1},
+        }
+        if parent:
+            span["parentSpanId"] = parent
+        return span
+
+    @contextmanager
+    def step(self, name: str, **attributes):
+        """A child span of the run; an exception marks it failed. Set result["error"] to fail it otherwise."""
+        result: dict = {}
+        start = time.time_ns()
+        try:
+            yield result
+        except Exception as exc:
+            result["error"] = str(exc) or type(exc).__name__
+            raise
+        finally:
+            self.spans.append(
+                self._span(
+                    name, os.urandom(8).hex(), self.root_id, start, time.time_ns(), attributes, result.get("error")
+                )
+            )
+
+    def payload(self, exit_code: int, error: str | None = None) -> dict:
+        resource = {"service.name": os.environ.get("OTEL_SERVICE_NAME", "minibricks-job")}
+        for pair in os.environ.get("OTEL_RESOURCE_ATTRIBUTES", "").split(","):
+            key, sep, value = pair.partition("=")
+            if sep and key.strip():
+                resource[key.strip()] = value.strip()
+        run = {"mb.run_id": os.environ.get("MB_RUN_ID", ""), "mb.exit_code": exit_code}
+        root = self._span(
+            f"job {os.environ.get('MB_RUN_NAME', '')}".strip(),
+            self.root_id,
+            None,
+            self.started,
+            time.time_ns(),
+            run,
+            error or (f"exit code {exit_code}" if exit_code else None),
+            kind=2,
+        )
+        return {
+            "resourceSpans": [
+                {
+                    "resource": {"attributes": self._attributes(resource)},
+                    "scopeSpans": [{"scope": {"name": "mb-run"}, "spans": [root, *self.spans]}],
+                }
+            ]
+        }
+
+    def finish(self, exit_code: int, error: str | None = None) -> None:
+        if not self.enabled:
+            return
+        request = urllib.request.Request(
+            f"{self.endpoint}/v1/traces",
+            data=json.dumps(self.payload(exit_code, error)).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10):
+                pass
+        except Exception as exc:  # noqa: BLE001
+            log(f"could not send the trace: {exc}")
 
 
 def platform(method: str, path: str, body: dict | None = None):
@@ -162,25 +269,39 @@ def close_mlflow_run(client, succeeded: bool) -> None:
 
 def main() -> int:
     params = json.loads(os.environ.get("MB_PARAMS") or "{}")
+    tracer = Tracer()
+    if tracer.enabled:
+        log(f"tracing this run: trace_id={tracer.trace_id}")
     try:
-        fetch_source()
-        install_requirements()
-        fetch_dataset()
+        with tracer.step("fetch source", **{"mb.source_type": os.environ.get("MB_SOURCE_TYPE", "inline")}):
+            fetch_source()
+        with tracer.step("install requirements"):
+            install_requirements()
+        if os.environ.get("MB_DATASET_URL"):
+            with tracer.step("fetch dataset", **{"mb.dataset": os.environ.get("MB_DATASET_NAME", "")}):
+                fetch_dataset()
     except Exception as exc:  # noqa: BLE001
         log(f"setup failed: {exc}")
         close_mlflow_run(mlflow_client(), succeeded=False)
+        tracer.finish(1, f"setup failed: {exc}")
         return 1
     client = mlflow_client()
     for key, value in params.items():
         os.environ[f"MB_PARAM_{key.upper()}"] = str(value)
     entrypoint = os.environ.get("MB_ENTRYPOINT", "python main.py")
     log(f"running: {entrypoint}")
-    child = subprocess.Popen(["bash", "-c", entrypoint], cwd=SRC)
-    signal.signal(signal.SIGTERM, lambda *_: child.terminate())
-    code = child.wait()
+    if tracer.enabled:
+        os.environ["TRACEPARENT"] = tracer.traceparent  # OpenTelemetry's variable for a parent trace
+    with tracer.step("run entrypoint", **{"mb.entrypoint": entrypoint}) as step:
+        child = subprocess.Popen(["bash", "-c", entrypoint], cwd=SRC)
+        signal.signal(signal.SIGTERM, lambda *_: child.terminate())
+        code = child.wait()
+        if code:
+            step["error"] = f"exit code {code}"
     record_params(client, params)
     close_mlflow_run(client, succeeded=code == 0)
     log(f"finished with exit code {code}")
+    tracer.finish(code)
     return code
 
 

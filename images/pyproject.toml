@@ -18,6 +18,8 @@ dev = [
     "prometheus-client>=0.21",
     "requests>=2.32",
     "evidently==0.7.23",
+    "opentelemetry-sdk>=1.46.1",
+    "opentelemetry-instrumentation-fastapi>=0.67b1",
 ]
 
 [tool.uv]

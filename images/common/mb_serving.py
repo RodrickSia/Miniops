@@ -3,6 +3,10 @@
 Routes live under MB_ROOT_PATH (/serving/<project>/<endpoint>) because the gateway and the ingress forward
 the full path. /health and /ready also answer at the root for Kubernetes probes.
 
+With OTEL_EXPORTER_OTLP_ENDPOINT set (the platform sets it for endpoints in the cluster), each request is
+traced: Traefik's trace continues here, with a span for the model's prediction, and log lines carry the trace
+ID. Probes and /metrics are not traced.
+
 POST /predict accepts the MLflow scoring formats: dataframe_records, dataframe_split, instances or inputs.
 The caller must send the endpoint's API key (Authorization: Bearer <key> or X-API-Key). Only its SHA-256 is
 known here.
@@ -19,7 +23,7 @@ import random
 import threading
 import time
 import urllib.request
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -332,7 +336,11 @@ async def predict(request: Request):
     started = time.perf_counter()
     try:
         data = to_input(body)
-        prediction = await run_in_threadpool(state["model"].predict, data)
+        with span(
+            "model.predict",
+            **{"mb.model": MODEL_NAME, "mb.model_version": MODEL_VERSION, "mb.rows": len(data)},
+        ):
+            prediction = await run_in_threadpool(state["model"].predict, data)
     except HTTPException:
         REQUESTS.labels("bad_request").inc()
         raise
@@ -394,6 +402,65 @@ app.include_router(router, prefix=ROOT)
 app.include_router(probes)
 if ROOT:
     app.include_router(probes, prefix=ROOT)
+
+tracer = None  # set by setup_tracing
+
+
+def span(name: str, **attributes):
+    """A child span of the current request, or nothing when tracing is off."""
+    if tracer is None:
+        return nullcontext()
+    return tracer.start_as_current_span(name, attributes=attributes)
+
+
+class TraceIdFilter(logging.Filter):
+    """Ends log lines written inside a traced request with trace_id=<id>, for the Loki to Tempo link."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        from opentelemetry import trace
+
+        ctx = trace.get_current_span().get_span_context()
+        if ctx.is_valid and ctx.trace_flags.sampled and isinstance(record.msg, str):
+            record.msg = f"{record.msg} trace_id={ctx.trace_id:032x}"
+        return True
+
+
+def setup_tracing(application: FastAPI, exporter=None) -> bool:
+    """Trace requests when a collector is set (or an exporter given) and OpenTelemetry is installed."""
+    global tracer
+    if exporter is None and not os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        return False
+    try:
+        from opentelemetry import trace
+        from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+        if exporter is None:
+            from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+            exporter = OTLPSpanExporter()
+    except ImportError:
+        log.warning("OTEL_EXPORTER_OTLP_ENDPOINT is set but OpenTelemetry is not installed: no tracing")
+        return False
+    # Resource.create reads OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES (namespace, project, model)
+    provider = TracerProvider(
+        resource=Resource.create({"service.name": os.environ.get("OTEL_SERVICE_NAME", "minibricks-serving")})
+    )
+    provider.add_span_processor(BatchSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+    FastAPIInstrumentor.instrument_app(
+        application, tracer_provider=provider, excluded_urls="health,ready,metrics"
+    )
+    tracer = provider.get_tracer("mb_serving")
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(TraceIdFilter())
+    log.info("tracing on")
+    return True
+
+
+setup_tracing(app)
 
 
 @app.get("/metrics", include_in_schema=False)

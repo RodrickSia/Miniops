@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
-from prometheus_client import generate_latest
+from prometheus_client import REGISTRY, generate_latest
 
 KEY = {"X-API-Key": "secret-key"}
 
@@ -172,3 +172,54 @@ def test_failed_uploads_do_not_break_predictions(serving, monkeypatch):
     logger.record(pd.DataFrame({"x": [1]}), np.array([0]))
     logger.flush()
     assert 'mb_serving_inference_logged_rows_total{outcome="failed"}' in generate_latest().decode()
+
+
+def test_requests_are_traced_when_a_collector_is_set(serving):
+    """Tracing is off by default (no OTEL_EXPORTER_OTLP_ENDPOINT); on, a prediction is a request span with
+    a model.predict span inside it, and probes are left out. A fresh copy of the module, instrumented before
+    its first request as in the image (the shared one has served the other tests already)."""
+    from tests.conftest import load_script
+
+    assert serving.tracer is None
+    # the copy registers its metrics again: lend it the registry, then give the shared module's back
+    shared = [
+        c
+        for c in list(REGISTRY._collector_to_names)
+        if any(n.startswith("mb_serving") for n in REGISTRY._collector_to_names[c])
+    ]
+    for collector in shared:
+        REGISTRY.unregister(collector)
+    try:
+        _check_fresh_copy(load_script)
+    finally:
+        for collector in list(REGISTRY._collector_to_names):
+            if any(n.startswith("mb_serving") for n in REGISTRY._collector_to_names[collector]):
+                REGISTRY.unregister(collector)
+        for collector in shared:
+            REGISTRY.register(collector)
+
+
+def _check_fresh_copy(load_script):
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    fresh = load_script("mb_serving.py", "mb_serving_traced")
+    exporter = InMemorySpanExporter()
+    assert fresh.setup_tracing(fresh.app, exporter=exporter)
+    fresh.state["model"] = FakeModel()
+    fresh.inference_log.enabled = False
+    with TestClient(fresh.app) as c:
+        assert c.post("/predict", json={"instances": [[50], [10]]}, headers=KEY).status_code == 200
+        assert c.get("/health").status_code == 200
+        assert c.get("/metrics").status_code == 200
+    trace.get_tracer_provider().force_flush()
+    spans = exporter.get_finished_spans()
+    by_id = {s.context.span_id: s for s in spans}
+    [server] = [s for s in spans if s.kind == trace.SpanKind.SERVER]  # only /predict: probes not traced
+    assert server.name == "POST /predict"
+    predict = next(s for s in spans if s.name == "model.predict")
+    assert predict.attributes["mb.rows"] == 2 and predict.attributes["mb.model"] == "churn"
+    parent = by_id[predict.parent.span_id]
+    while parent.parent is not None:
+        parent = by_id[parent.parent.span_id]
+    assert parent is server
