@@ -47,6 +47,8 @@ spec:
           query: |
             (sum(rate(minibricks_http_requests_total{ {{- $pods }}, status="5xx"}[2m])) or vector(0))
               / clamp_min(sum(rate(minibricks_http_requests_total{ {{- $pods }}}[2m])) or vector(0), 0.001)
+    # The agents' claim long-poll holds each request open up to 25 s by design, so it is left out: with
+    # an agent online it would push p95 past the limit and abort every release.
     - name: p95-latency
       interval: 1m
       failureLimit: 0
@@ -55,7 +57,7 @@ spec:
         prometheus:
           address: {{ .Values.monitoring.prometheusUrl }}
           query: |
-            histogram_quantile(0.95, sum by (le) (rate(minibricks_http_request_duration_seconds_bucket{ {{- $pods }}}[2m])))
+            histogram_quantile(0.95, sum by (le) (rate(minibricks_http_request_duration_seconds_bucket{ {{- $pods }}, route!="/agent/v1/claim"}[2m])))
               or vector(0)
     - name: restarts
       interval: 1m
