@@ -42,6 +42,22 @@ spec:
         ingressRoute:
           dashboard: {enabled: false}
         accessLog: {enabled: true}
+        {{- if .Values.monitoring.enabled }}
+        # Every request through Traefik (UI, API, MLflow, Grafana, model endpoints) becomes a trace, sent
+        # over OTLP to Alloy and on to Tempo. Traefik passes the trace context on (traceparent header), so
+        # the API, MLflow and the endpoints add their spans to the same trace.
+        tracing:
+          serviceName: traefik
+          sampleRate: 1.0
+          resourceAttributes:
+            deployment.environment: {{ .Values.environment }}
+            k8s.namespace.name: traefik
+          otlp:
+            enabled: true
+            http:
+              enabled: true
+              endpoint: http://alloy.monitoring.svc.cluster.local:4318/v1/traces
+        {{- end }}
   destination:
     server: https://kubernetes.default.svc
     namespace: traefik
