@@ -36,6 +36,8 @@ monitoring:
   enabled: false
   prometheusUrl: http://kps-prometheus.monitoring.svc.cluster.local:9090
   lokiUrl: http://loki.monitoring.svc.cluster.local:3100
+  # OpenTelemetry collector (Alloy) the API sends its traces to; they are stored in Tempo. Empty: no tracing.
+  otlpEndpoint: http://alloy.monitoring.svc.cluster.local:4318
   namespace: monitoring
 
 api:

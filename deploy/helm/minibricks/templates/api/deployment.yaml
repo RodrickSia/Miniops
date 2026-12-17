@@ -105,6 +105,12 @@ spec:
             - {name: MB_LOKI_URL, value: {{ .Values.monitoring.lokiUrl | quote }}}
             - {name: MB_MONITORING_NAMESPACE, value: {{ .Values.monitoring.namespace | quote }}}
             - {name: MB_ALERT_CRDS_ENABLED, value: "true"}
+            {{- with .Values.monitoring.otlpEndpoint }}
+            # OpenTelemetry traces (app/services/tracing.py), through Alloy into Tempo
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ . | quote }}}
+            - {name: OTEL_SERVICE_NAME, value: minibricks-api}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "deployment.environment={{ $.Values.environment }},k8s.namespace.name={{ $ns }},k8s.pod.name=$(POD_NAME)"}
+            {{- end }}
             {{- end }}
             {{- range $key, $value := .Values.api.env }}
             - {name: {{ $key }}, value: {{ $value | quote }}}
