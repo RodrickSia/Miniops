@@ -40,6 +40,8 @@ kube-prometheus-stack:
       replicas: 1
       retention: 7d
       retentionSize: 15GB
+      # Tempo writes the service-graph and span metrics it derives from traces here.
+      enableRemoteWriteReceiver: true
       # Pick up rules and monitors from every namespace: project PrometheusRules are written by the API.
       ruleSelectorNilUsesHelmValues: false
       serviceMonitorSelectorNilUsesHelmValues: false
@@ -125,7 +127,8 @@ kube-prometheus-stack:
     # checksum, so Grafana restarts and picks it up by itself.
     #
     # Loki for logs and Tempo for traces, linked both ways: a log line with trace_id=<id> gets a link to
-    # its trace, and a span links to the logs of its namespace that mention its trace ID. ($$ stops Grafana from reading
+    # its trace, and a span links to the logs of its namespace that mention its trace ID. Tempo's service
+    # map reads the service-graph metrics Tempo writes to Prometheus. ($$ stops Grafana from reading
     # ${__value.raw} as an environment variable when it loads the file.)
     datasources:
       datasources.yaml:
@@ -174,6 +177,8 @@ kube-prometheus-stack:
                   - {key: k8s.namespace.name, value: namespace}
               lokiSearch:
                 datasourceUid: loki
+              serviceMap:
+                datasourceUid: prometheus
               nodeGraph:
                 enabled: true
     resources:
@@ -328,6 +333,15 @@ tempo:
   tempo:
     reportingEnabled: false  # no usage reports to Grafana Labs
     retention: 168h          # keep traces 7 days
+    # Derive metrics from the traces: the service graph (who calls whom, rate, errors, latency) for
+    # Grafana's service map, and request rate and duration per service and span. Written to Prometheus.
+    metricsGenerator:
+      enabled: true
+      remoteWriteUrl: http://kps-prometheus:9090/api/v1/write
+    overrides:
+      defaults:
+        metrics_generator:
+          processors: [service-graphs, span-metrics]
     resources:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 1Gi}
