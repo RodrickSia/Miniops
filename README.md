@@ -7,8 +7,9 @@ three availability zones, built with Terraform and deployed by Argo CD from this
 
 The specification and the decision log (why each choice was made) are in [docs/SPEC.md](docs/SPEC.md).
 
-**Status:** the MVP is complete except monitoring. Platform dashboards, alerts and per-project metrics
-(FR-9, FR-10) are not built yet; `monitoring/` holds placeholders.
+**Status:** the MVP is complete, monitoring included (FR-9, FR-10): Prometheus, Grafana, Loki,
+Alertmanager and Tempo (OpenTelemetry traces of the API) run on dev, with platform and project dashboards
+and alert rules. See [docs/STATUS.md](docs/STATUS.md) for each requirement and how it was checked.
 
 ## What's in the box
 
