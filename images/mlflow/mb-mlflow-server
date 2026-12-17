@@ -1,0 +1,7 @@
+#!/bin/sh
+# mlflow server, traced with OpenTelemetry when a collector is set (OTEL_EXPORTER_OTLP_ENDPOINT).
+set -e
+if [ -n "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ]; then
+  exec opentelemetry-instrument mlflow server "$@"
+fi
+exec mlflow server "$@"
