@@ -1,13 +1,13 @@
 # Requirements status
 
-Where each functional requirement in [SPEC.md](SPEC.md) stands, and how it was checked. Updated 2026-12-16,
-on dev image tag `4228d99319c0`.
+Where each functional requirement in [SPEC.md](SPEC.md) stands, and how it was checked. Updated 2026-12-17,
+on dev image tag `f1e925f0cf47`.
 
 ## How things were checked
 
 | Check | Result |
 |---|---|
-| API unit and integration tests (`make test-api`) | 81 passed |
+| API unit and integration tests (`make test-api`) | 87 passed |
 | Image script tests: serving wrapper, `mb-run`, drift job (`make test-images`) | 24 passed |
 | Agent and CLI tests | 4 and 4 passed |
 | End-to-end suite on **AWS dev** (`make test-e2e URL=<dev>`) | 16 passed in 4.5 minutes |
@@ -50,6 +50,7 @@ drift image. It uses its own throwaway users and deletes its project at the end.
 | FR-10.2 Grafana dashboards | Done | Platform and project dashboards; Grafana at `/grafana` for org admins only (signed out and forged headers get 401) |
 | FR-10.3 Logs for everything | Done | Loki with Alloy (Promtail is end-of-life; see SPEC D15a) |
 | FR-10.4 Operator alerts | Done | API down, 5xx, no scheduler leader, queue backlog, node NotReady, disk > 85%, machine offline, API replicas |
+| FR-10.5 OpenTelemetry tracing (stretch) | Done for the API; no cost dashboard | API requests become traces with their SQL, HTTP and AWS calls as child spans; Alloy receives OTLP and forwards to Tempo (7 days). On dev: traces found in Tempo, log lines carry `trace_id=` and Grafana links Loki and Tempo both ways |
 | FR-11.1 PR checks | Done | Lint, tests, Terraform, Helm (platform and monitoring charts), image builds |
 | FR-11.2 Build, push and bump on merge | Built | Switched off until the GitHub repository variables are set; releases are built by hand meanwhile |
 | FR-11.3 dev and prod | Done | Separate values files; prod not deployed (cost) |
@@ -62,7 +63,7 @@ drift image. It uses its own throwaway users and deletes its project at the end.
 ## Not done
 
 - Stretch goals (FR-1.4, FR-2.6/2.7, FR-3.4, FR-4.5, FR-5.4–5.6, FR-6.5, FR-7.4, FR-8.5/8.6, FR-9.6–9.8,
-  FR-10.5, FR-14.2) are not built, except spot instances (FR-2.6), which dev uses, and canary releases of
-  the API (FR-11.5).
+  FR-10.5, FR-14.2) are not built, except spot instances (FR-2.6), which dev uses, canary releases of
+  the API (FR-11.5) and tracing of the API (FR-10.5; the cost dashboard is not built).
 - The UI and MLflow are released as rolling updates, not canaries. Model endpoints have no canary or
   traffic split (FR-8.5).
