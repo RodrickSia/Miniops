@@ -94,6 +94,8 @@ spec:
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
             - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ .Values.monitoring.otlpEndpoint | quote }}}
             - {name: OTEL_SERVICE_NAME, value: minibricks-mlflow}
+            # SQL is traced at the SQLAlchemy level; the driver's spans would repeat every query
+            - {name: OTEL_PYTHON_DISABLED_INSTRUMENTATIONS, value: "psycopg2,dbapi"}
             - {name: OTEL_RESOURCE_ATTRIBUTES, value: "deployment.environment={{ .Values.environment }},k8s.namespace.name={{ $ns }},k8s.pod.name=$(POD_NAME)"}
             {{- end }}
           readinessProbe:
