@@ -21,6 +21,12 @@ dependencies = [
     "python-multipart>=0.0.12",
     "prometheus-client>=0.21",
     "pyyaml>=6",
+    "opentelemetry-sdk>=1.46.1",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
+    "opentelemetry-instrumentation-fastapi>=0.67b1",
+    "opentelemetry-instrumentation-httpx>=0.67b1",
+    "opentelemetry-instrumentation-requests>=0.67b1",
+    "opentelemetry-instrumentation-botocore>=0.67b1",
 ]
 
 [dependency-groups]
