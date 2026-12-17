@@ -139,6 +139,28 @@ def _add_trace_ids_to_logs() -> None:
             handler.setFormatter(AccessFormatter(fmt=fmt + "%(trace_suffix)s", use_colors=False))
 
 
+def runner_env(service: str, namespace: str, **attributes: str) -> dict[str, str]:
+    """OTEL_* variables for a job or an endpoint in a project namespace, or {} when no collector is set.
+
+    Only for work running in the cluster: machines outside it cannot reach the collector. The namespace goes
+    into the resource so Grafana can jump from a span to that namespace's logs.
+    """
+    from app.config import get_settings
+
+    endpoint = get_settings().runner_otlp_endpoint
+    if not endpoint:
+        return {}
+    resource = {"k8s.namespace.name": namespace, **{k: v for k, v in attributes.items() if v}}
+    return {
+        "OTEL_EXPORTER_OTLP_ENDPOINT": endpoint,
+        "OTEL_SERVICE_NAME": service,
+        # values are slugs, names and versions; commas and equals signs would break the list
+        "OTEL_RESOURCE_ATTRIBUTES": ",".join(
+            f"{k}={str(v).replace(',', '_').replace('=', '_')}" for k, v in resource.items()
+        ),
+    }
+
+
 def setup(app: FastAPI, exporter: SpanExporter | None = None) -> bool:
     """Instrument the app. Returns False (and changes nothing) when tracing is off and no exporter is given.
 

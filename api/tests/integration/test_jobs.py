@@ -131,3 +131,20 @@ def test_other_users_cannot_see_or_touch_jobs(client, backend):
     ):
         assert getattr(client, method)(path, headers=bob).status_code == 404, path
     assert submit(client, bob, slug).status_code == 404
+
+
+def test_jobs_in_the_cluster_send_traces_to_the_collector(client, backend, mlflow, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(
+        get_settings(), "runner_otlp_endpoint", "http://alloy.monitoring.svc.cluster.local:4318"
+    )
+    alice = signup(client, "alice")
+    slug = make_project(client, alice)["slug"]
+    run = submit(client, alice, slug).json()
+    tick()
+    env = backend.submitted[-1].env
+    assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://alloy.monitoring.svc.cluster.local:4318"
+    assert env["OTEL_SERVICE_NAME"] == "minibricks-job"
+    assert f"k8s.namespace.name=proj-{slug}" in env["OTEL_RESOURCE_ATTRIBUTES"]
+    assert f"mb.run_id={run['id']}" in env["OTEL_RESOURCE_ATTRIBUTES"]

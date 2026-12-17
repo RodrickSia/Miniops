@@ -106,6 +106,12 @@ class Settings(BaseSettings):
     prometheus_url: str = ""  # e.g. http://kube-prometheus-stack-prometheus.monitoring:9090
     loki_url: str = ""  # e.g. http://loki.monitoring:3100
     monitoring_namespace: str = "monitoring"
+    # OpenTelemetry collector (Alloy, OTLP/HTTP) for jobs and endpoints that run in the cluster; empty: they
+    # send no traces. Their namespaces may then reach the collector's pods on this port, and nothing else
+    # in the monitoring namespace.
+    runner_otlp_endpoint: str = ""  # e.g. http://alloy.monitoring.svc.cluster.local:4318
+    otlp_collector_labels: dict[str, str] = Field(default_factory=lambda: {"app.kubernetes.io/name": "alloy"})
+    otlp_collector_port: int = 4318
     alert_crds_enabled: bool = False  # write PrometheusRule and AlertmanagerConfig objects (needs the CRDs)
     grafana_public_path: str = "/grafana"
     drift_interval_minutes: int = 60

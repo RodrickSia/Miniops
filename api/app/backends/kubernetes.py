@@ -35,6 +35,27 @@ LABEL_KIND = "minibricks.io/kind"
 LABEL_DEPLOYMENT = "minibricks.io/deployment"
 
 BLOCKED_EGRESS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.169.254/32"]
+
+
+def otlp_egress(s) -> list[dict]:
+    """Egress to the trace collector's pods on its OTLP port only, when jobs and endpoints send traces."""
+    if not s.runner_otlp_endpoint:
+        return []
+    return [
+        {
+            "to": [
+                {
+                    "namespaceSelector": {
+                        "matchLabels": {"kubernetes.io/metadata.name": s.monitoring_namespace}
+                    },
+                    "podSelector": {"matchLabels": dict(s.otlp_collector_labels)},
+                }
+            ],
+            "ports": [{"protocol": "TCP", "port": s.otlp_collector_port}],
+        }
+    ]
+
+
 FATAL_WAIT_REASONS = {"ErrImagePull", "ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError"}
 FATAL_WAIT_GRACE_SECONDS = 180
 NOTEBOOK_PORT = 8888
@@ -154,6 +175,7 @@ class KubernetesBackend:
                             "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
                         },
                         {"to": [platform_ns]},
+                        *otlp_egress(s),
                         {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": BLOCKED_EGRESS}}]},
                     ],
                 },

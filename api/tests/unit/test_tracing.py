@@ -116,3 +116,37 @@ def test_sql_inside_a_request_is_a_child_span(traced_app):
     assert len(sql) == 1
     assert sql[0].parent.span_id == server.context.span_id
     assert sql[0].context.trace_id == server.context.trace_id
+
+
+def test_jobs_and_endpoints_get_no_tracing_without_a_collector(monkeypatch):
+    from app.backends.kubernetes import otlp_egress
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "runner_otlp_endpoint", "")
+    assert tracing.runner_env("minibricks-job", "proj-churn", **{"mb.project": "churn"}) == {}
+    assert otlp_egress(get_settings()) == []
+
+
+def test_jobs_and_endpoints_send_traces_to_the_collector(monkeypatch):
+    from app.backends.kubernetes import otlp_egress
+    from app.config import get_settings
+
+    s = get_settings()
+    monkeypatch.setattr(s, "runner_otlp_endpoint", "http://alloy.monitoring.svc.cluster.local:4318")
+    env = tracing.runner_env(
+        "minibricks-serving", "proj-churn", **{"mb.project": "churn", "mb.model": "a,b=c:1", "mb.empty": ""}
+    )
+    assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://alloy.monitoring.svc.cluster.local:4318"
+    assert env["OTEL_SERVICE_NAME"] == "minibricks-serving"
+    assert (
+        env["OTEL_RESOURCE_ATTRIBUTES"] == "k8s.namespace.name=proj-churn,mb.project=churn,mb.model=a_b_c:1"
+    )
+    # the namespace may reach the collector's pods on the OTLP port, nothing else in monitoring
+    [rule] = otlp_egress(s)
+    assert rule["ports"] == [{"protocol": "TCP", "port": 4318}]
+    assert rule["to"] == [
+        {
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "monitoring"}},
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": "alloy"}},
+        }
+    ]

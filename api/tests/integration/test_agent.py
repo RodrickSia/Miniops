@@ -23,7 +23,12 @@ def _register_machine(client, headers, slug, labels=("runner",)):
     return body, {"Authorization": f"Bearer {reg.json()['agent_token']}"}
 
 
-def test_full_agent_flow(client, mlflow):
+def test_full_agent_flow(client, mlflow, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(
+        get_settings(), "runner_otlp_endpoint", "http://alloy.monitoring.svc.cluster.local:4318"
+    )
     alice = signup(client, "alice")
     slug = make_project(client, alice)["slug"]
     client.put(f"/api/projects/{slug}/secrets/API_KEY", json={"value": "super-secret-value"}, headers=alice)
@@ -64,6 +69,7 @@ def test_full_agent_flow(client, mlflow):
     assert env["MLFLOW_TRACKING_URI"] == "https://mb.example.com/mlflow"
     assert env["MLFLOW_TRACKING_TOKEN"] == env["MB_TOKEN"]
     assert env["MLFLOW_RUN_ID"]  # pre-created MLflow run, linked to the job
+    assert "OTEL_EXPORTER_OTLP_ENDPOINT" not in env  # machines outside the cluster cannot reach the collector
     assert env["MB_PARAMS"] == '{"lr": 0.1}'
 
     # nothing else is claimable now

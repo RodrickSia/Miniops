@@ -24,6 +24,7 @@ from app.models.runs import (
     KIND_TERRAFORM,
 )
 from app.security import create_run_token, decrypt
+from app.services import tracing
 from app.services.registry import registry_auth
 from app.services.storage import get_storage
 
@@ -60,6 +61,14 @@ def _common_env(project: Project, run: Run, serverless: bool) -> tuple[dict[str,
             env["AWS_ENDPOINT_URL_S3"] = s.s3_endpoint_url
             env["MLFLOW_S3_ENDPOINT_URL"] = s.s3_endpoint_url
     env["AWS_REGION"] = s.s3_region
+    if serverless:
+        env.update(
+            tracing.runner_env(
+                f"minibricks-{run.kind}",
+                f"{s.namespace_prefix}{project.slug}",
+                **{"mb.project": project.slug, "mb.run_id": str(run.id), "mb.run_name": run.name},
+            )
+        )
     return env, secret_env
 
 

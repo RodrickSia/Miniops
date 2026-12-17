@@ -20,6 +20,7 @@ from app.models.runs import (
 )
 from app.models.serving import DEPLOY_DEPLOYING, DEPLOY_FAILED, DEPLOY_PENDING, DEPLOY_READY
 from app.security import create_deployment_token
+from app.services import tracing
 from app.services.mlflow_svc import model_full_name
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,17 @@ def serving_env(project: Project, dep: Deployment, serverless: bool) -> dict[str
         env["MLFLOW_TRACKING_URI"] = s.runner_mlflow_uri
         if s.runner_s3_access_key_id and s.s3_endpoint_url:
             env["MLFLOW_S3_ENDPOINT_URL"] = s.s3_endpoint_url
+        env.update(
+            tracing.runner_env(
+                "minibricks-serving",
+                f"{s.namespace_prefix}{project.slug}",
+                **{
+                    "mb.project": project.slug,
+                    "mb.deployment": dep.name,
+                    "mb.model": f"{dep.model_name}:{dep.model_version}",
+                },
+            )
+        )
     return env
 
 
