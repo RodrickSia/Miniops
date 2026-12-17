@@ -114,12 +114,38 @@ kube-prometheus-stack:
     # Grafana lives under /grafana and redirects /metrics there
     serviceMonitor:
       path: /grafana/metrics
+    # Loki for logs and Tempo for traces, linked both ways: a log line with trace_id=<id> gets a link to
+    # its trace, and a span links to the logs of its namespace that mention its trace ID. ($$ stops Grafana
+    # from reading ${__value.raw} as an environment variable when it loads the file.)
     additionalDataSources:
       - name: Loki
         type: loki
         uid: loki
         url: http://loki:3100
         access: proxy
+        jsonData:
+          derivedFields:
+            - name: TraceID
+              matcherRegex: "trace_id=(\\w+)"
+              datasourceUid: tempo
+              url: "$${__value.raw}"
+      - name: Tempo
+        type: tempo
+        uid: tempo
+        url: http://tempo:3200
+        access: proxy
+        jsonData:
+          tracesToLogsV2:
+            datasourceUid: loki
+            spanStartTimeShift: "-5m"
+            spanEndTimeShift: "5m"
+            filterByTraceID: true
+            tags:
+              - {key: k8s.namespace.name, value: namespace}
+          lokiSearch:
+            datasourceUid: loki
+          nodeGraph:
+            enabled: true
     resources:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 384Mi}
@@ -177,8 +203,14 @@ alloy:
     resources:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 512Mi}
+    # OpenTelemetry (OTLP) receiver ports on the alloy Service: the API sends its traces to
+    # http://alloy.monitoring.svc.cluster.local:4318.
+    extraPorts:
+      - {name: otlp-grpc, port: 4317, targetPort: 4317, protocol: TCP}
+      - {name: otlp-http, port: 4318, targetPort: 4318, protocol: TCP}
     # Tail every pod's logs through the Kubernetes API and label them so the API can scope log search to a
     # project (namespace) and narrow it to a run, an endpoint or a kind of work.
+    # Also the OpenTelemetry collector for traces: OTLP in (gRPC 4317, HTTP 4318), batched, out to Tempo.
     configMap:
       content: |
         discovery.kubernetes "pods" {
@@ -231,3 +263,53 @@ alloy:
             url = "http://loki:3100/loki/api/v1/push"
           }
         }
+
+        otelcol.receiver.otlp "default" {
+          grpc {
+            endpoint = "0.0.0.0:4317"
+          }
+          http {
+            endpoint = "0.0.0.0:4318"
+          }
+          output {
+            traces = [otelcol.processor.batch.default.input]
+          }
+        }
+
+        otelcol.processor.batch "default" {
+          output {
+            traces = [otelcol.exporter.otlp.tempo.input]
+          }
+        }
+
+        otelcol.exporter.otlp "tempo" {
+          client {
+            endpoint = "tempo:4317"
+            tls {
+              insecure = true
+            }
+          }
+        }
+
+# --- Tempo: stores traces (the tempo subchart, single binary) -----------------------------------
+tempo:
+  enabled: true
+  fullnameOverride: tempo
+  tempo:
+    reportingEnabled: false  # no usage reports to Grafana Labs
+    retention: 168h          # keep traces 7 days
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 1Gi}
+    # Alloy forwards traces over OTLP. (The chart also opens its Jaeger receiver by default; nothing uses it.)
+    receivers:
+      otlp:
+        protocols:
+          grpc: {endpoint: "0.0.0.0:4317"}
+          http: {endpoint: "0.0.0.0:4318"}
+  # Traces on a 10 GiB disk (default gp3 storage class), so they survive restarts.
+  persistence:
+    enabled: true
+    size: 10Gi
+  serviceMonitor:
+    enabled: true  # Prometheus scrapes Tempo's own metrics

@@ -2,8 +2,8 @@ apiVersion: v2
 name: minibricks-monitoring
 description: >-
   Platform and project monitoring for MiniBricks (FR-9, FR-10): Prometheus, Alertmanager and Grafana
-  (kube-prometheus-stack), Loki for logs and Alloy to collect them, plus the MiniBricks scrape targets,
-  alert rules, dashboards and the /grafana route.
+  (kube-prometheus-stack), Loki for logs, Tempo for traces and Alloy to collect logs and receive
+  OpenTelemetry traces, plus the MiniBricks scrape targets, alert rules, dashboards and the /grafana route.
 type: application
 version: 0.1.0
 dependencies:
@@ -18,3 +18,7 @@ dependencies:
     version: 1.17.0
     repository: https://grafana.github.io/helm-charts
     condition: alloy.enabled
+  - name: tempo
+    version: 1.24.4
+    repository: https://grafana.github.io/helm-charts
+    condition: tempo.enabled
